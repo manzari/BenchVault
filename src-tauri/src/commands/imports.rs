@@ -36,6 +36,26 @@ pub async fn set_thingiverse_token(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_git_token(
+    state: State<'_, AppState>,
+    host: String,
+) -> Result<Option<String>, AppError> {
+    Ok(imports::get_git_token(&state.db, &host).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_git_token(
+    state: State<'_, AppState>,
+    host: String,
+    token: Option<String>,
+) -> Result<(), AppError> {
+    imports::set_git_token(&state.db, &host, token.as_deref()).await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn import_folder_as_object(
     state: State<'_, AppState>,
     source_path: String,

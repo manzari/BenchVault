@@ -144,6 +144,9 @@ export const api = {
   getThingiverseToken: () => invoke<string | null>("get_thingiverse_token"),
   setThingiverseToken: (token: string | null) =>
     invoke<void>("set_thingiverse_token", { token }),
+  getGitToken: (host: string) => invoke<string | null>("get_git_token", { host }),
+  setGitToken: (host: string, token: string | null) =>
+    invoke<void>("set_git_token", { host, token }),
   importFolderAsObject: (source_path: string, folder_id: number | null) =>
     invoke<FolderImportReport>("import_folder_as_object", {
       sourcePath: source_path,

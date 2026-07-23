@@ -56,16 +56,51 @@ pub async fn import_folder_as_object(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Imported folder".to_string());
 
+    import_dir_as_object(pool, library, &resolved, parent_folder_id, DirObjectMeta::named(name))
+        .await
+}
+
+/// Object-level metadata to stamp onto an object created from a directory. Used by URL
+/// importers (e.g. Git) that know the name/source/author before ingesting the files.
+#[derive(Debug, Clone, Default)]
+pub struct DirObjectMeta {
+    pub name: String,
+    pub source_url: Option<String>,
+    pub author: Option<String>,
+    pub license: Option<String>,
+}
+
+impl DirObjectMeta {
+    pub fn named(name: String) -> Self {
+        Self { name, ..Default::default() }
+    }
+}
+
+/// Create a new object seeded with `meta`, then ingest every file under `source` into it.
+pub async fn import_dir_as_object(
+    pool: &SqlitePool,
+    library: &Library,
+    source: &Path,
+    parent_folder_id: Option<FolderId>,
+    meta: DirObjectMeta,
+) -> ServiceResult<FolderImportReport> {
+    let resolved = source.canonicalize().unwrap_or_else(|_| source.to_path_buf());
+    if !resolved.is_dir() {
+        return Err(ServiceError::Other(format!(
+            "not a directory: {}",
+            resolved.display()
+        )));
+    }
     let object = objects::create_with_files(
         pool,
         library,
         CreateObjectInput {
-            name,
+            name: meta.name,
             folder_id: parent_folder_id,
             notes: None,
-            source_url: None,
-            author: None,
-            license: None,
+            source_url: meta.source_url,
+            author: meta.author,
+            license: meta.license,
             stl_paths: Vec::new(),
             cover_image_path: None,
         },

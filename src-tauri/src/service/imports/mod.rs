@@ -4,6 +4,7 @@
 //! Every importer stages downloads in a temp dir and funnels them into an object via the
 //! shared object/folder ingest services, returning a uniform [`UrlImportReport`].
 
+mod git;
 mod http;
 mod thingiverse;
 
@@ -38,6 +39,7 @@ pub struct UrlImportReport {
 #[serde(rename_all = "snake_case")]
 pub enum ImportSource {
     Thingiverse,
+    Git,
 }
 
 /// Dispatch on URL host.
@@ -50,9 +52,29 @@ pub async fn import_from_url(
     if let Some(thing_id) = thingiverse::parse_thing_id(url) {
         return thingiverse::import(pool, library, thing_id, folder_id).await;
     }
+    if let Some(target) = git::parse_git_target(url) {
+        return git::import(pool, library, target, folder_id).await;
+    }
     Err(ServiceError::Other(format!(
-        "unsupported URL: {url} (only Thingiverse `thing:NNN` URLs are supported right now)"
+        "unsupported URL: {url} (supported: Thingiverse `thing:NNN`, and GitHub/GitLab/Codeberg \
+         or any `.git` repository URL)"
     )))
+}
+
+const GIT_TOKEN_PREFIX: &str = "git.token.";
+
+/// Optional per-host git credential. `host` is a bare hostname, e.g. `github.com`.
+pub async fn get_git_token(pool: &SqlitePool, host: &str) -> ServiceResult<Option<String>> {
+    Ok(repository::settings::get(pool, &format!("{GIT_TOKEN_PREFIX}{host}")).await?)
+}
+
+pub async fn set_git_token(pool: &SqlitePool, host: &str, token: Option<&str>) -> ServiceResult<()> {
+    let key = format!("{GIT_TOKEN_PREFIX}{host}");
+    match token.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => repository::settings::put(pool, &key, t).await?,
+        None => repository::settings::delete(pool, &key).await?,
+    }
+    Ok(())
 }
 
 pub async fn get_thingiverse_token(pool: &SqlitePool) -> ServiceResult<Option<String>> {
