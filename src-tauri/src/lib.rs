@@ -83,6 +83,8 @@ pub fn build_specta_builder() -> SpectaBuilder<tauri::Wry> {
         commands::imports::set_thingiverse_token,
         commands::imports::get_git_token,
         commands::imports::set_git_token,
+        commands::imports::get_myminifactory_key,
+        commands::imports::set_myminifactory_key,
         commands::imports::import_folder_as_object,
         commands::imports::import_folder_into_object,
         // tools (OrcaSlicer)

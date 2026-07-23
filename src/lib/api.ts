@@ -147,6 +147,9 @@ export const api = {
   getGitToken: (host: string) => invoke<string | null>("get_git_token", { host }),
   setGitToken: (host: string, token: string | null) =>
     invoke<void>("set_git_token", { host, token }),
+  getMyMiniFactoryKey: () => invoke<string | null>("get_myminifactory_key"),
+  setMyMiniFactoryKey: (key: string | null) =>
+    invoke<void>("set_myminifactory_key", { key }),
   importFolderAsObject: (source_path: string, folder_id: number | null) =>
     invoke<FolderImportReport>("import_folder_as_object", {
       sourcePath: source_path,

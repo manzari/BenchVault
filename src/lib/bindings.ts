@@ -435,6 +435,22 @@ async setGitToken(host: string, token: string | null) : Promise<Result<null, App
     else return { status: "error", error: e  as any };
 }
 },
+async getMyminifactoryKey() : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_myminifactory_key") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setMyminifactoryKey(key: string | null) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_myminifactory_key", { key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async importFolderAsObject(sourcePath: string, folderId: FolderId | null) : Promise<Result<FolderImportReport, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_folder_as_object", { sourcePath, folderId }) };
@@ -600,7 +616,7 @@ export type Folder = { id: FolderId; parent_id: FolderId | null; name: string; c
 export type FolderId = number
 export type FolderImportReport = { object: Object; stl_count: number; gcode_count: number; image_count: number; other_count: number; skipped_count: number }
 export type GcodeMetadata = { asset_id: AssetId; slicer_name: string | null; slicer_version: string | null; profile_name: string | null; layer_height_mm: number | null; nozzle_temp_c: number | null; bed_temp_c: number | null; estimated_time_seconds: number | null; filament_length_mm: number | null; filament_weight_g: number | null; filament_type: string | null; parsed_at: number | null; export_to_usb: boolean }
-export type ImportSource = "thingiverse" | "git"
+export type ImportSource = "thingiverse" | "git" | "my_mini_factory"
 /**
  * Computed geometry for a mesh-bearing asset (STL now; OBJ/3MF/SCAD-render later).
  * Distances are in the file's own units — millimeters for STL/OBJ, whatever

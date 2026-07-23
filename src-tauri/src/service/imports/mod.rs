@@ -6,6 +6,7 @@
 
 mod git;
 mod http;
+mod myminifactory;
 mod thingiverse;
 
 use sqlx::SqlitePool;
@@ -40,6 +41,7 @@ pub struct UrlImportReport {
 pub enum ImportSource {
     Thingiverse,
     Git,
+    MyMiniFactory,
 }
 
 /// Dispatch on URL host.
@@ -52,6 +54,9 @@ pub async fn import_from_url(
     if let Some(thing_id) = thingiverse::parse_thing_id(url) {
         return thingiverse::import(pool, library, thing_id, folder_id).await;
     }
+    if let Some(object_id) = myminifactory::parse_object_id(url) {
+        return myminifactory::import(pool, library, object_id, url, folder_id).await;
+    }
     if let Some(target) = git::parse_git_target(url) {
         return git::import(pool, library, target, folder_id).await;
     }
@@ -59,6 +64,20 @@ pub async fn import_from_url(
         "unsupported URL: {url} (supported: Thingiverse `thing:NNN`, and GitHub/GitLab/Codeberg \
          or any `.git` repository URL)"
     )))
+}
+
+const MYMINIFACTORY_KEY: &str = "myminifactory.api_key";
+
+pub async fn get_myminifactory_key(pool: &SqlitePool) -> ServiceResult<Option<String>> {
+    Ok(repository::settings::get(pool, MYMINIFACTORY_KEY).await?)
+}
+
+pub async fn set_myminifactory_key(pool: &SqlitePool, key: Option<&str>) -> ServiceResult<()> {
+    match key.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) => repository::settings::put(pool, MYMINIFACTORY_KEY, k).await?,
+        None => repository::settings::delete(pool, MYMINIFACTORY_KEY).await?,
+    }
+    Ok(())
 }
 
 const GIT_TOKEN_PREFIX: &str = "git.token.";

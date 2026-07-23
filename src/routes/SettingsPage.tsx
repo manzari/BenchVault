@@ -218,6 +218,8 @@ export function SettingsPage() {
 
       <ThingiverseTokenCard />
 
+      <MyMiniFactoryCard />
+
       <GitTokensCard />
 
       <OrcaSlicerCard />
@@ -500,6 +502,99 @@ function StlPreviewCard() {
           <Button onClick={save} loading={saving} disabled={!dirty}>
             Save
           </Button>
+        </Group>
+      </Stack>
+    </Paper>
+  );
+}
+
+function MyMiniFactoryCard() {
+  const [key, setKey] = useState("");
+  const [stored, setStored] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api
+      .getMyMiniFactoryKey()
+      .then((k) => {
+        setStored(k);
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const k = key.trim();
+      await api.setMyMiniFactoryKey(k.length > 0 ? k : null);
+      setStored(k.length > 0 ? k : null);
+      setKey("");
+      notifications.show({
+        color: "green",
+        title: k ? "MyMiniFactory key saved" : "MyMiniFactory key cleared",
+        message: "",
+      });
+    } catch (e) {
+      notifications.show({ color: "red", title: "Save failed", message: String(e) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clear = async () => {
+    setSaving(true);
+    try {
+      await api.setMyMiniFactoryKey(null);
+      setStored(null);
+      setKey("");
+      notifications.show({ color: "blue", title: "MyMiniFactory key cleared", message: "" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Paper withBorder p="md">
+      <Stack gap="md">
+        <Group justify="space-between" align="flex-start" wrap="nowrap">
+          <Group gap="sm" align="center">
+            <IconCube size={20} />
+            <Title order={4} m={0}>
+              MyMiniFactory
+            </Title>
+          </Group>
+          <Badge color={stored ? "green" : "gray"} variant="light">
+            {loading ? "…" : stored ? "key set" : "no key"}
+          </Badge>
+        </Group>
+
+        <Text size="sm" c="dimmed">
+          Required to import MyMiniFactory objects. Create an API key in your account under{" "}
+          <Anchor href="https://www.myminifactory.com/settings/developer" target="_blank">
+            Settings → Developer
+          </Anchor>
+          . Imports title, author, license, and cover image — file downloads require an OAuth
+          login, which isn't supported yet.
+        </Text>
+
+        <PasswordInput
+          label="API key"
+          placeholder={stored ? "•••••••• (key set)" : "paste key here"}
+          value={key}
+          onChange={(e) => setKey(e.currentTarget.value)}
+        />
+
+        <Group>
+          <Button onClick={save} loading={saving} disabled={key.trim().length === 0}>
+            Save key
+          </Button>
+          {stored && (
+            <Button variant="subtle" color="red" onClick={clear} disabled={saving}>
+              Clear
+            </Button>
+          )}
         </Group>
       </Stack>
     </Paper>

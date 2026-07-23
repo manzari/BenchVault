@@ -36,6 +36,22 @@ pub async fn set_thingiverse_token(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_myminifactory_key(state: State<'_, AppState>) -> Result<Option<String>, AppError> {
+    Ok(imports::get_myminifactory_key(&state.db).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_myminifactory_key(
+    state: State<'_, AppState>,
+    key: Option<String>,
+) -> Result<(), AppError> {
+    imports::set_myminifactory_key(&state.db, key.as_deref()).await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_git_token(
     state: State<'_, AppState>,
     host: String,

@@ -32,7 +32,7 @@ interface Props {
 
 const PLACEHOLDER = "https://www.thingiverse.com/thing:763622  ·  https://github.com/owner/repo";
 
-type SourceKind = "thingiverse" | "git" | "empty" | "unknown";
+type SourceKind = "thingiverse" | "git" | "myminifactory" | "empty" | "unknown";
 
 // Mirrors the backend dispatch just enough to show the right hint as the user types.
 function detectSource(raw: string): SourceKind {
@@ -45,6 +45,7 @@ function detectSource(raw: string): SourceKind {
   } catch {
     /* not a full URL */
   }
+  if (host === "myminifactory.com") return "myminifactory";
   if (host === "github.com" || host === "gitlab.com" || host === "codeberg.org") return "git";
   if (/\.git\/?$/.test(url)) return "git";
   return "unknown";
@@ -134,9 +135,9 @@ export function ImportFromUrlDialog({
       <Stack>
         <Text size="sm" c="dimmed">
           Paste a link and we'll figure out the source. Supported: Thingiverse{" "}
-          <Code>thing:NNN</Code> pages, and GitHub / GitLab / Codeberg repositories (or a{" "}
-          <Code>/tree/&lt;branch&gt;/&lt;folder&gt;</Code> subfolder). Any other{" "}
-          <Code>.git</Code> URL is cloned.
+          <Code>thing:NNN</Code> pages, GitHub / GitLab / Codeberg repositories (or a{" "}
+          <Code>/tree/&lt;branch&gt;/&lt;folder&gt;</Code> subfolder), any other{" "}
+          <Code>.git</Code> URL, and MyMiniFactory objects.
         </Text>
 
         <TextInput
@@ -165,6 +166,14 @@ export function ImportFromUrlDialog({
             The repository (or the linked subfolder) will be downloaded and every model, gcode,
             and image file inside it imported. Add a token in{" "}
             <Text span fw={600}>Settings → Git hosts</Text> for private repos.
+          </Alert>
+        )}
+
+        {kind === "myminifactory" && (
+          <Alert color="blue" icon={<IconKey size={16} />} title="MyMiniFactory">
+            Imports title, author, license, and cover image. File downloads need an OAuth login
+            (not yet supported), so no STL files are fetched. Requires an API key in{" "}
+            <Text span fw={600}>Settings → MyMiniFactory</Text>.
           </Alert>
         )}
 
