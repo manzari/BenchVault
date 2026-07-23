@@ -54,7 +54,7 @@ flowchart LR
     class B hub;
 ```
 
-1. **Design** a part in OpenSCAD (or FreeCAD, Blender, …) and export an STL — or import one from a URL like Thingiverse.
+1. **Design** a part in OpenSCAD (or FreeCAD, Blender, …) and export an STL — or import from a URL (Thingiverse, a GitHub/GitLab/Codeberg repo, MyMiniFactory).
 2. **Organize** it in BenchVault: models (STL/OBJ/STEP/3MF), CAD scripts (`.scad`, CadQuery `.py`), images, markdown docs and notes all live under one Object. Open `.scad` files back in the OpenSCAD GUI or render previews in-app.
 3. **Slice** by handing an asset straight to OrcaSlicer; the resulting gcode is auto-ingested with its slicer metadata parsed.
 4. **Sync** the gcodes to a mounted USB drive with a manifest.
@@ -69,7 +69,10 @@ flowchart LR
 - **Gcode metadata** — slicer, profile, print time, filament usage parsed on import. Supports the PrusaSlicer family (PrusaSlicer, SuperSlicer, OrcaSlicer, BambuStudio) and Cura.
 - **OpenSCAD support** — open `.scad` sources in the OpenSCAD GUI, render previews via the OpenSCAD CLI (cached on disk), and see extracted customizer parameters, dependencies, and module/function names in the CAD Scripts list.
 - **Slicer hand-off** — open assets directly in OrcaSlicer.
-- **Import from URL** — paste a Thingiverse link to create an object with title, author, license, and cover image; with an API token the model files are downloaded too.
+- **Import from URL** — one field, source auto-detected from the link:
+  - **Thingiverse** — title, author, license, and cover image; with an API token the model files are downloaded too.
+  - **Git hosts** — GitHub, GitLab, or Codeberg repositories (or a `/tree/<branch>/<folder>` subfolder link) are downloaded and every model/gcode/image inside is parsed into the object; any other `.git` URL is cloned. Optional per-host tokens unlock private repos.
+  - **MyMiniFactory** — title, author, license, and cover image via an API key (file downloads require their OAuth login, not yet supported).
 - **USB sync** — detect mounted drives and sync gcodes to them with a manifest, for printers fed by USB stick.
 - **Auto-ingest** — a background watcher picks up files dropped into the library directory and files them automatically.
 - **Full-text search** — SQLite FTS5 across the library.
