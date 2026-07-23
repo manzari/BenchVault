@@ -18,6 +18,7 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
+  IconBrandGit,
   IconBrandThingiverse,
   IconCube,
   IconFileCode,
@@ -216,6 +217,8 @@ export function SettingsPage() {
       <Title order={2}>Settings</Title>
 
       <ThingiverseTokenCard />
+
+      <GitTokensCard />
 
       <OrcaSlicerCard />
 
@@ -498,6 +501,123 @@ function StlPreviewCard() {
             Save
           </Button>
         </Group>
+      </Stack>
+    </Paper>
+  );
+}
+
+const GIT_HOSTS = [
+  { host: "github.com", label: "GitHub", tokensUrl: "https://github.com/settings/tokens" },
+  {
+    host: "gitlab.com",
+    label: "GitLab",
+    tokensUrl: "https://gitlab.com/-/user_settings/personal_access_tokens",
+  },
+  {
+    host: "codeberg.org",
+    label: "Codeberg",
+    tokensUrl: "https://codeberg.org/user/settings/applications",
+  },
+] as const;
+
+function GitHostTokenRow({
+  host,
+  label,
+  tokensUrl,
+}: {
+  host: string;
+  label: string;
+  tokensUrl: string;
+}) {
+  const [token, setToken] = useState("");
+  const [stored, setStored] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api.getGitToken(host).then(setStored).catch(() => {});
+  }, [host]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const t = token.trim();
+      await api.setGitToken(host, t.length > 0 ? t : null);
+      setStored(t.length > 0 ? t : null);
+      setToken("");
+      notifications.show({ color: "green", title: `${label} token saved`, message: "" });
+    } catch (e) {
+      notifications.show({ color: "red", title: "Save failed", message: String(e) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clear = async () => {
+    setSaving(true);
+    try {
+      await api.setGitToken(host, null);
+      setStored(null);
+      setToken("");
+      notifications.show({ color: "blue", title: `${label} token cleared`, message: "" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Stack gap="xs">
+      <Group justify="space-between" align="center">
+        <Group gap="xs">
+          <Text fw={600} size="sm">
+            {label}
+          </Text>
+          <Badge size="xs" color={stored ? "green" : "gray"} variant="light">
+            {stored ? "token set" : "public only"}
+          </Badge>
+        </Group>
+        <Anchor href={tokensUrl} target="_blank" size="xs">
+          create token
+        </Anchor>
+      </Group>
+      <Group gap="xs" align="flex-end" wrap="nowrap">
+        <PasswordInput
+          style={{ flex: 1 }}
+          placeholder={stored ? "•••••••• (token set)" : "optional access token"}
+          value={token}
+          onChange={(e) => setToken(e.currentTarget.value)}
+        />
+        <Button size="sm" onClick={save} loading={saving} disabled={token.trim().length === 0}>
+          Save
+        </Button>
+        {stored && (
+          <Button size="sm" variant="subtle" color="red" onClick={clear} disabled={saving}>
+            Clear
+          </Button>
+        )}
+      </Group>
+    </Stack>
+  );
+}
+
+function GitTokensCard() {
+  return (
+    <Paper withBorder p="md">
+      <Stack gap="md">
+        <Group gap="sm" align="center">
+          <IconBrandGit size={20} />
+          <Title order={4} m={0}>
+            Git hosts
+          </Title>
+        </Group>
+        <Text size="sm" c="dimmed">
+          Paste a GitHub, GitLab, or Codeberg repo URL (or a{" "}
+          <Code>/tree/&lt;branch&gt;/&lt;folder&gt;</Code> subfolder link) into Import from URL to
+          download and parse its files. Public repos need no token — add one only for private
+          repos or to raise rate limits.
+        </Text>
+        {GIT_HOSTS.map((h) => (
+          <GitHostTokenRow key={h.host} {...h} />
+        ))}
       </Stack>
     </Paper>
   );

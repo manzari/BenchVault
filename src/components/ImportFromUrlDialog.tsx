@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  Code,
   Group,
   Modal,
   Select,
@@ -9,8 +10,14 @@ import {
   TextInput,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconBrandThingiverse, IconKey, IconWorldDownload } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import {
+  IconBrandGit,
+  IconBrandThingiverse,
+  IconKey,
+  IconLink,
+  IconWorldDownload,
+} from "@tabler/icons-react";
+import { useEffect, useMemo, useState } from "react";
 import type { Folder } from "../lib/types";
 import { api } from "../lib/api";
 import { ensureCoverFromStl } from "../lib/cover";
@@ -23,7 +30,25 @@ interface Props {
   onCreated: () => void;
 }
 
-const PLACEHOLDER = "https://www.thingiverse.com/thing:763622";
+const PLACEHOLDER = "https://www.thingiverse.com/thing:763622  ·  https://github.com/owner/repo";
+
+type SourceKind = "thingiverse" | "git" | "empty" | "unknown";
+
+// Mirrors the backend dispatch just enough to show the right hint as the user types.
+function detectSource(raw: string): SourceKind {
+  const url = raw.trim();
+  if (!url) return "empty";
+  if (/thing:\d+/.test(url) || /\/things\/\d+/.test(url)) return "thingiverse";
+  let host = "";
+  try {
+    host = new URL(url).host.toLowerCase().replace(/^www\./, "");
+  } catch {
+    /* not a full URL */
+  }
+  if (host === "github.com" || host === "gitlab.com" || host === "codeberg.org") return "git";
+  if (/\.git\/?$/.test(url)) return "git";
+  return "unknown";
+}
 
 export function ImportFromUrlDialog({
   opened,
@@ -48,6 +73,8 @@ export function ImportFromUrlDialog({
       .then((t) => setHasToken(!!t))
       .catch(() => setHasToken(false));
   }, [opened, defaultFolderId]);
+
+  const kind = useMemo(() => detectSource(url), [url]);
 
   const submit = async () => {
     const trimmed = url.trim();
@@ -82,6 +109,15 @@ export function ImportFromUrlDialog({
     }
   };
 
+  const leftIcon =
+    kind === "git" ? (
+      <IconBrandGit size={16} />
+    ) : kind === "thingiverse" ? (
+      <IconBrandThingiverse size={16} />
+    ) : (
+      <IconLink size={16} />
+    );
+
   return (
     <Modal
       opened={opened}
@@ -97,8 +133,10 @@ export function ImportFromUrlDialog({
     >
       <Stack>
         <Text size="sm" c="dimmed">
-          Paste a Thingiverse <Text span ff="monospace">thing:NNN</Text> URL. We'll fetch the
-          title, author, license, and cover image from the public page.
+          Paste a link and we'll figure out the source. Supported: Thingiverse{" "}
+          <Code>thing:NNN</Code> pages, and GitHub / GitLab / Codeberg repositories (or a{" "}
+          <Code>/tree/&lt;branch&gt;/&lt;folder&gt;</Code> subfolder). Any other{" "}
+          <Code>.git</Code> URL is cloned.
         </Text>
 
         <TextInput
@@ -107,7 +145,7 @@ export function ImportFromUrlDialog({
           value={url}
           onChange={(e) => setUrl(e.currentTarget.value)}
           autoFocus
-          leftSection={<IconBrandThingiverse size={16} />}
+          leftSection={leftIcon}
         />
 
         <Select
@@ -122,7 +160,15 @@ export function ImportFromUrlDialog({
           clearable
         />
 
-        {hasToken === false && (
+        {kind === "git" && (
+          <Alert color="blue" icon={<IconBrandGit size={16} />} title="Git repository">
+            The repository (or the linked subfolder) will be downloaded and every model, gcode,
+            and image file inside it imported. Add a token in{" "}
+            <Text span fw={600}>Settings → Git hosts</Text> for private repos.
+          </Alert>
+        )}
+
+        {kind === "thingiverse" && hasToken === false && (
           <Alert color="yellow" icon={<IconKey size={16} />} title="No Thingiverse API token">
             Without a token, only the page metadata and cover image are imported — no STL/3MF
             files. Add a token in <Text span fw={600}>Settings → Thingiverse</Text> to enable
