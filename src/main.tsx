@@ -10,6 +10,7 @@ import "./theme.css";
 
 import { App } from "./App";
 import { theme } from "./theme";
+import { disableZoom } from "./lib/disableZoom";
 import { LibraryPage } from "./routes/LibraryPage";
 import { ObjectDetailPage } from "./routes/ObjectDetailPage";
 import { SettingsPage } from "./routes/SettingsPage";
@@ -47,6 +48,8 @@ const router = createRouter({
 declare module "@tanstack/react-router" {
   interface Register { router: typeof router; }
 }
+
+disableZoom();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
