@@ -150,20 +150,21 @@ export function ObjectDetailPage() {
   const gcodes = data.assets.filter((a) => a.role === "gcode");
   const scads = data.assets.filter((a) => a.role === "scad");
   const docs = data.assets.filter((a) => a.role === "document");
-  // The 3D viewer parses STL (STLLoader) and OBJ (OBJLoader). Other model files
-  // sharing the stl_part role (.3mf, .step) have no in-app loader, so keep them
-  // out of the viewer — they still show in the parts list below.
-  const previewableStls = stls.filter((a) => {
+  // The 3D viewer parses STL (STLLoader) and OBJ (OBJLoader), and Orca builds
+  // projects from the same two formats. Other model files sharing the stl_part
+  // role (.3mf, .step) have no in-app loader, so keep them out of the viewer —
+  // they still show in the parts list below.
+  const meshParts = stls.filter((a) => {
     const n = a.asset.original_filename.toLowerCase();
     return n.endsWith(".stl") || n.endsWith(".obj");
   });
   // SCAD entries render to STL on demand via `render_scad_preview`, so they can
   // ride in the same viewer alongside real STL parts.
-  const previewParts = [...previewableStls, ...scads];
+  const previewParts = [...meshParts, ...scads];
 
   // An object can hold several .3mf projects; one is the "main" (the user's pick,
   // else the most recent). With a project present the button opens it; otherwise
-  // it builds a fresh one from the STL parts.
+  // it builds a fresh one from the STL/OBJ parts.
   const projects = data.assets.filter((a) =>
     a.asset.original_filename.toLowerCase().endsWith(".3mf"),
   );
@@ -237,15 +238,15 @@ export function ObjectDetailPage() {
         notifications.show({
           color: "green",
           title: "Opened in OrcaSlicer",
-          message: `Built ${data.object.name}.3mf from the STL parts and opened it.`,
+          message: `Built ${data.object.name}.3mf from the model parts and opened it.`,
         });
         break;
       case "fell_back_to_stls":
         notifications.show({
           color: "yellow",
-          title: "Loaded STLs in OrcaSlicer",
+          title: "Loaded model files in OrcaSlicer",
           message:
-            "Couldn't build the project file automatically — loaded the STL parts instead. Use Save Project in Orca to keep it.",
+            "Couldn't build the project file automatically — loaded the model parts instead. Use Save Project in Orca to keep it.",
         });
         break;
     }
@@ -482,9 +483,9 @@ export function ObjectDetailPage() {
                         <Menu.Item
                           leftSection={<IconPlus size={14} />}
                           onClick={newOrcaProject}
-                          disabled={stls.length === 0 || orcaBusy}
+                          disabled={meshParts.length === 0 || orcaBusy}
                         >
-                          New project from STL parts
+                          New project from model parts
                         </Menu.Item>
                       </Menu.Dropdown>
                     </Menu>
@@ -492,9 +493,9 @@ export function ObjectDetailPage() {
                 ) : (
                   <Tooltip
                     label={
-                      stls.length === 0
-                        ? "Add STL parts first"
-                        : "Create a new OrcaSlicer project from all STL parts"
+                      meshParts.length === 0
+                        ? "Add STL or OBJ parts first"
+                        : "Create a new OrcaSlicer project from all STL/OBJ parts"
                     }
                   >
                     <Button
@@ -504,7 +505,7 @@ export function ObjectDetailPage() {
                       leftSection={<IconScissors size={14} />}
                       onClick={newOrcaProject}
                       loading={orcaBusy}
-                      disabled={stls.length === 0}
+                      disabled={meshParts.length === 0}
                     >
                       Create project in Orca
                     </Button>

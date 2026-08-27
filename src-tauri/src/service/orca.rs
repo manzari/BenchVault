@@ -1,5 +1,5 @@
 //! OrcaSlicer integration: locating the binary, opening model files in the GUI,
-//! and building a fresh project (`.3mf`) from an object's STL parts.
+//! and building a fresh project (`.3mf`) from an object's mesh parts.
 //!
 //! The binary location is user-configurable (settings key `tools.orca_path`).
 //! When unset we best-effort auto-detect a local install so the feature works
@@ -27,8 +27,11 @@ const ORCA_PATH_KEY: &str = "tools.orca_path";
 const ORCA_MACHINE_KEY: &str = "tools.orca_machine";
 const ORCA_FILAMENT_KEY: &str = "tools.orca_filament";
 
+/// Mesh formats Orca can import as plate objects when building a project.
+const MESH_EXTENSIONS: [&str; 2] = [".stl", ".obj"];
+
 /// How long to wait for the headless `--export-3mf` build before giving up and
-/// falling back to opening the raw STLs in the GUI.
+/// falling back to opening the raw mesh files in the GUI.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// A selectable OrcaSlicer preset discovered on disk. `path` is the JSON file we
@@ -64,7 +67,7 @@ pub enum NewProjectOutcome {
     OpenedExisting,
     /// Built a fresh `<name>.3mf` headlessly and opened it.
     BuiltAndOpened,
-    /// Headless build failed/timed out; loaded the raw STLs into a new GUI
+    /// Headless build failed/timed out; loaded the raw mesh files into a new GUI
     /// project instead (the user must Save Project themselves).
     FellBackToStls,
 }
@@ -266,7 +269,8 @@ pub async fn open_asset(
 }
 
 /// Build (or reopen) `<object-name>.3mf` in the object's library dir from all of
-/// its STL parts, then open it in the GUI. See [`NewProjectOutcome`].
+/// its mesh parts (`.stl`/`.obj`), then open it in the GUI. See
+/// [`NewProjectOutcome`].
 pub async fn new_project(
     pool: &SqlitePool,
     library: &Library,
@@ -276,10 +280,10 @@ pub async fn new_project(
     let object = repository::objects::get_basic(pool, object_id).await?;
     let dir = svc_objects::ensure_dir(pool, library, object_id).await?;
 
-    let stls = stl_part_paths(pool, library, object_id).await?;
-    if stls.is_empty() {
+    let meshes = mesh_part_paths(pool, library, object_id).await?;
+    if meshes.is_empty() {
         return Err(ServiceError::Validation(
-            "This object has no STL parts to load into Orca.".into(),
+            "This object has no STL or OBJ parts to load into Orca.".into(),
         ));
     }
 
@@ -296,12 +300,12 @@ pub async fn new_project(
     // Headless build runs Orca to completion, so push it off the async runtime.
     let built = {
         let spec = spec.clone();
-        let stls = stls.clone();
+        let meshes = meshes.clone();
         let target = target.clone();
         let machine = defaults.machine_path.map(PathBuf::from);
         let filament = defaults.filament_path.map(PathBuf::from);
         tokio::task::spawn_blocking(move || {
-            build_project(&spec, &stls, &target, machine, filament)
+            build_project(&spec, &meshes, &target, machine, filament)
         })
         .await
         .unwrap_or(false)
@@ -313,14 +317,14 @@ pub async fn new_project(
         spawn_open(&spec, &[target])?;
         Ok(NewProjectOutcome::BuiltAndOpened)
     } else {
-        spawn_open(&spec, &stls)?;
+        spawn_open(&spec, &meshes)?;
         Ok(NewProjectOutcome::FellBackToStls)
     }
 }
 
-/// Absolute paths of an object's `.stl` parts that still exist on disk, in the
-/// order they're shown in the UI.
-async fn stl_part_paths(
+/// Absolute paths of an object's mesh parts (`.stl`/`.obj`) that still exist on
+/// disk, in the order they're shown in the UI.
+async fn mesh_part_paths(
     pool: &SqlitePool,
     library: &Library,
     object_id: ObjectId,
@@ -339,7 +343,8 @@ async fn stl_part_paths(
     let mut out = Vec::new();
     for r in rows {
         let rel: String = r.get("relative_path");
-        if !rel.to_lowercase().ends_with(".stl") {
+        let lower = rel.to_lowercase();
+        if !MESH_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) {
             continue;
         }
         let abs = library.absolute(Path::new(&rel));
@@ -350,12 +355,12 @@ async fn stl_part_paths(
     Ok(out)
 }
 
-/// Run Orca headlessly to load every STL as a separate object, arrange them on
+/// Run Orca headlessly to load every mesh as a separate object, arrange them on
 /// the plate, apply the default printer/filament presets, and write the project
 /// to `target`. Returns whether it succeeded.
 fn build_project(
     spec: &str,
-    stls: &[PathBuf],
+    meshes: &[PathBuf],
     target: &Path,
     machine: Option<PathBuf>,
     filament: Option<PathBuf>,
@@ -379,8 +384,8 @@ fn build_project(
         cmd.arg("--load-filaments").arg(f);
     }
 
-    for s in stls {
-        cmd.arg(s);
+    for m in meshes {
+        cmd.arg(m);
     }
     cmd.arg("--arrange").arg("1");
     cmd.arg("--export-3mf").arg(target);
