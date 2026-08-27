@@ -8,7 +8,9 @@
         publish publish-only publish-link \
         shots-image spike-webgl spike-tauri seed-bin shots
 
-DEB := $(wildcard src-tauri/target/release/bundle/deb/*.deb)
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+DEB_DIR := src-tauri/target/release/bundle/deb
+DEB := $(abspath $(wildcard $(DEB_DIR)/*_$(VERSION)_*.deb))
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -28,8 +30,9 @@ build: ## Production bundles (.deb / .rpm / .AppImage on Linux)
 ## --- Install on this host (Ubuntu/Debian — uses the .deb bundle) ---
 
 install-host: build ## Build the .deb and install/upgrade it on this host
-	$(eval DEB := $(abspath $(wildcard src-tauri/target/release/bundle/deb/*.deb)))
-	@test -n "$(DEB)" || { echo "No .deb found under src-tauri/target/release/bundle/deb/"; exit 1; }
+	$(eval DEB := $(abspath $(wildcard $(DEB_DIR)/*_$(VERSION)_*.deb)))
+	@test -n "$(DEB)" || { echo "No .deb for version $(VERSION) under $(DEB_DIR)/ — run 'make build'"; exit 1; }
+	@test $(words $(DEB)) -eq 1 || { echo "Multiple .deb files match version $(VERSION): $(DEB)"; exit 1; }
 	@echo "Installing $(DEB)"
 	sudo apt install -o APT::Sandbox::User=root -y --reinstall "$(DEB)"
 
@@ -37,8 +40,9 @@ clean-install-host: ## Full clean rebuild from scratch, then reinstall on this h
 	$(MAKE) clean
 	$(MAKE) build
 	-sudo apt remove -y bench-vault
-	$(eval DEB := $(abspath $(wildcard src-tauri/target/release/bundle/deb/*.deb)))
-	@test -n "$(DEB)" || { echo "No .deb found under src-tauri/target/release/bundle/deb/"; exit 1; }
+	$(eval DEB := $(abspath $(wildcard $(DEB_DIR)/*_$(VERSION)_*.deb)))
+	@test -n "$(DEB)" || { echo "No .deb for version $(VERSION) under $(DEB_DIR)/ — run 'make build'"; exit 1; }
+	@test $(words $(DEB)) -eq 1 || { echo "Multiple .deb files match version $(VERSION): $(DEB)"; exit 1; }
 	@echo "Installing $(DEB)"
 	sudo apt install -o APT::Sandbox::User=root -y "$(DEB)"
 
