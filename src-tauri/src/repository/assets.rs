@@ -3,7 +3,7 @@ use sqlx::{Row, SqlitePool};
 use crate::db::now_ts;
 use crate::domain::{Asset, AssetId, AssetKind};
 
-fn map_row(r: sqlx::sqlite::SqliteRow) -> Asset {
+pub(crate) fn map_row(r: sqlx::sqlite::SqliteRow) -> Asset {
     Asset {
         id: AssetId(r.get::<i64, _>("id")),
         kind: AssetKind::from_str(r.get::<&str, _>("kind")),

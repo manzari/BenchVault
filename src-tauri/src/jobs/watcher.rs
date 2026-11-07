@@ -157,7 +157,8 @@ pub async fn reconcile(pool: &SqlitePool, library: &Library) -> ServiceResult<us
 
 /// Depth-first collect of regular files under `root`, skipping any directory in
 /// `skip_dirs`, hidden entries (including our own `.bv-*` tempfiles), macOS junk,
-/// and symlinks — mirroring the folder-import walker.
+/// and symlinks — mirroring the folder-import walker. A directory's files come before those of
+/// its subdirectories, so a new directory with files becomes the object that owns the files below.
 fn collect_files(root: &Path, skip_dirs: &[PathBuf], out: &mut Vec<PathBuf>) {
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {

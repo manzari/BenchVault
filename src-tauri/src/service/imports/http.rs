@@ -16,6 +16,25 @@ pub fn http_client() -> ServiceResult<reqwest::Client> {
         .map_err(http_err)
 }
 
+/// `http_client` that never follows a redirect off https, for requests that may carry a token.
+pub fn https_only_client() -> ServiceResult<reqwest::Client> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.url().scheme() != "https" {
+            attempt.error("refusing a redirect to a non-https URL")
+        } else if attempt.previous().len() >= 10 {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    });
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(120))
+        .redirect(policy)
+        .build()
+        .map_err(http_err)
+}
+
 pub fn http_err(e: reqwest::Error) -> ServiceError {
     ServiceError::Other(format!("http: {e}"))
 }

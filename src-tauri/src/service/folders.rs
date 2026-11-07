@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use sqlx::SqlitePool;
 
-use crate::domain::{Folder, FolderId};
+use crate::domain::{Folder, FolderId, ObjectId};
 use crate::library::{self, Library};
 use crate::repository;
 
@@ -122,17 +122,37 @@ pub async fn move_to(
     Ok(())
 }
 
+pub async fn set_private(
+    pool: &SqlitePool,
+    id: FolderId,
+    is_private: bool,
+) -> ServiceResult<Folder> {
+    repository::folders::set_private(pool, id, is_private).await?;
+    Ok(repository::folders::get(pool, id).await?)
+}
+
 pub async fn delete(pool: &SqlitePool, library: &Library, id: FolderId) -> ServiceResult<()> {
     // Match the UI's "objects inside drop to root" promise: reparent direct children to root
     // before tearing down the folder's on-disk directory. Recursive grandchildren ride along
     // because each child's `move_to` renames its dir wholesale.
     let child_folders = repository::folders::list_active_children(pool, id).await?;
+    let child_objects = repository::folders::list_active_object_children(pool, id).await?;
+
+    // Children reparented to root would lose inherited privacy and become AI-visible.
+    if repository::folders::is_effectively_private(pool, id).await? {
+        for &cid in &child_folders {
+            repository::folders::set_private(pool, cid, true).await?;
+        }
+        for &oid in &child_objects {
+            repository::objects::set_private(pool, ObjectId(oid), true).await?;
+        }
+    }
+
     for cid in child_folders {
         move_to(pool, library, cid, None).await?;
     }
-    let child_objects = repository::folders::list_active_object_children(pool, id).await?;
     for oid in child_objects {
-        super::objects::move_to(pool, library, crate::domain::ObjectId(oid), None).await?;
+        super::objects::move_to(pool, library, ObjectId(oid), None).await?;
     }
 
     let folder = repository::folders::get(pool, id).await?;

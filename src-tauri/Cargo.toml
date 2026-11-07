@@ -5,7 +5,7 @@ description = "Desktop app for organizing 3D-printing projects"
 authors = ["manzari"]
 repository = "https://codeberg.org/manzari/benchvault"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.88"
 default-run = "benchvault"
 
 [lib]
@@ -40,6 +40,11 @@ notify = "8"
 notify-debouncer-full = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"
+rmcp = { version = "3.9", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio-util = "0.7"
+base64 = "0.22"
+getrandom = "0.4"
 
 [features]
 default = ["custom-protocol"]

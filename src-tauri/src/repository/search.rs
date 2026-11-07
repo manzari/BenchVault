@@ -13,7 +13,7 @@ use crate::domain::SearchHit;
 /// `benchy.stl` was indexed as the tokens `benchy` and `stl`, so it must become
 /// `"benchy"* "stl"*`, not `"benchystl"*` (which matches nothing). Multiple
 /// terms join with whitespace, which FTS5 treats as implicit AND.
-fn build_match_expr(input: &str) -> String {
+pub(crate) fn build_match_expr(input: &str) -> String {
     input
         .split(|c: char| !c.is_alphanumeric())
         .filter(|term| !term.is_empty())

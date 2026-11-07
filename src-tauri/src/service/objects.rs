@@ -154,6 +154,15 @@ pub async fn delete(pool: &SqlitePool, library: &Library, id: ObjectId) -> Servi
     Ok(())
 }
 
+pub async fn set_private(
+    pool: &SqlitePool,
+    id: ObjectId,
+    is_private: bool,
+) -> ServiceResult<Object> {
+    repository::objects::set_private(pool, id, is_private).await?;
+    Ok(repository::objects::get_basic(pool, id).await?)
+}
+
 pub async fn full(pool: &SqlitePool, id: ObjectId) -> ServiceResult<ObjectFull> {
     Ok(repository::objects::get_full(pool, id).await?)
 }

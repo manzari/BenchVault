@@ -5,7 +5,7 @@ use sqlx::{Row, SqlitePool};
 use crate::db::now_ts;
 use crate::domain::{Folder, FolderId};
 
-fn map_row(r: sqlx::sqlite::SqliteRow) -> Folder {
+pub(crate) fn map_row(r: sqlx::sqlite::SqliteRow) -> Folder {
     Folder {
         id: FolderId(r.get::<i64, _>("id")),
         parent_id: r.try_get::<Option<i64>, _>("parent_id").unwrap_or(None).map(FolderId),
@@ -13,6 +13,7 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Folder {
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
         deleted_at: r.try_get::<Option<i64>, _>("deleted_at").unwrap_or(None),
+        is_private: r.get::<i64, _>("is_private") != 0,
     }
 }
 
@@ -247,6 +248,27 @@ pub async fn move_to(
         .execute(pool)
         .await?;
     Ok(())
+}
+
+pub async fn set_private(pool: &SqlitePool, id: FolderId, is_private: bool) -> sqlx::Result<()> {
+    sqlx::query("UPDATE folders SET is_private = ?, updated_at = ? WHERE id = ?")
+        .bind(is_private as i64)
+        .bind(now_ts())
+        .bind(id.0)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// True when the folder or any ancestor is private.
+pub async fn is_effectively_private(pool: &SqlitePool, id: FolderId) -> sqlx::Result<bool> {
+    let row = sqlx::query(
+        "SELECT EXISTS(SELECT 1 FROM ai_hidden_folders WHERE id = ?) AS hidden",
+    )
+    .bind(id.0)
+    .fetch_one(pool)
+    .await?;
+    Ok(row.get::<i64, _>("hidden") != 0)
 }
 
 pub async fn soft_delete(pool: &SqlitePool, id: FolderId) -> sqlx::Result<()> {

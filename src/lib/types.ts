@@ -29,4 +29,6 @@ export type {
   OrcaPreset,
   OrcaPresets,
   OrcaDefaults,
+  McpAccess,
+  McpStatus,
 } from "./bindings";

@@ -2,6 +2,7 @@ pub mod bytes;
 pub mod files;
 pub mod folders;
 pub mod imports;
+pub mod mcp;
 pub mod objects;
 pub mod openscad;
 pub mod search;

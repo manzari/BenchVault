@@ -47,6 +47,14 @@ async deleteFolder(id: FolderId) : Promise<Result<null, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async setFolderPrivate(id: FolderId, isPrivate: boolean) : Promise<Result<Folder, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_folder_private", { id, isPrivate }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async listObjects(folderId: FolderId | null) : Promise<Result<ObjectSummary[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_objects", { folderId }) };
@@ -106,6 +114,14 @@ async moveObject(id: ObjectId, folderId: FolderId | null) : Promise<Result<null,
 async setMainProject(objectId: ObjectId, assetId: AssetId) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_main_project", { objectId, assetId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setObjectPrivate(id: ObjectId, isPrivate: boolean) : Promise<Result<Object, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_object_private", { id, isPrivate }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -342,6 +358,49 @@ async getUsbAutoSync() : Promise<Result<boolean, AppError>> {
 async setUsbAutoSync(enabled: boolean) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_usb_auto_sync", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getMcpStatus() : Promise<Result<McpStatus, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mcp_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setMcpEnabled(enabled: boolean) : Promise<Result<McpStatus, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mcp_enabled", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setMcpPort(port: number) : Promise<Result<McpStatus, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mcp_port", { port }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setMcpAccess(access: McpAccess) : Promise<Result<McpStatus, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mcp_access", { access }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * New token; a running server restarts so the old token stops working at once.
+ */
+async regenerateMcpToken() : Promise<Result<McpStatus, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("regenerate_mcp_token") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -612,11 +671,16 @@ export type AssetKind = "stl" | "gcode" | "image" | "cad" | "scad" | "obj" | "st
  */
 export type AttachedAsset = { asset: Asset; role: ObjectAssetRole; sort_order: number; gcode_metadata: GcodeMetadata | null; mesh_metadata: MeshMetadata | null }
 export type CreateObjectInput = { name: string; folder_id: FolderId | null; notes: string | null; source_url: string | null; author: string | null; license: string | null; stl_paths: string[]; cover_image_path: string | null }
-export type Folder = { id: FolderId; parent_id: FolderId | null; name: string; created_at: number; updated_at: number; deleted_at: number | null }
+export type Folder = { id: FolderId; parent_id: FolderId | null; name: string; created_at: number; updated_at: number; deleted_at: number | null; is_private: boolean }
 export type FolderId = number
 export type FolderImportReport = { object: Object; stl_count: number; gcode_count: number; image_count: number; other_count: number; skipped_count: number }
 export type GcodeMetadata = { asset_id: AssetId; slicer_name: string | null; slicer_version: string | null; profile_name: string | null; layer_height_mm: number | null; nozzle_temp_c: number | null; bed_temp_c: number | null; estimated_time_seconds: number | null; filament_length_mm: number | null; filament_weight_g: number | null; filament_type: string | null; parsed_at: number | null; export_to_usb: boolean }
 export type ImportSource = "thingiverse" | "git" | "my_mini_factory"
+export type McpAccess = "read" | "write"
+/**
+ * What the Settings UI shows: stored settings plus the server's runtime state.
+ */
+export type McpStatus = { enabled: boolean; running: boolean; port: number; access: McpAccess; token: string | null; url: string; error: string | null }
 /**
  * Computed geometry for a mesh-bearing asset (STL now; OBJ/3MF/SCAD-render later).
  * Distances are in the file's own units — millimeters for STL/OBJ, whatever
@@ -639,11 +703,11 @@ export type NewProjectOutcome =
  */
 "built_and_opened" | 
 /**
- * Headless build failed/timed out; loaded the raw STLs into a new GUI
+ * Headless build failed/timed out; loaded the raw mesh files into a new GUI
  * project instead (the user must Save Project themselves).
  */
 "fell_back_to_stls"
-export type Object = { id: ObjectId; folder_id: FolderId | null; name: string; notes: string | null; source_url: string | null; author: string | null; license: string | null; cover_asset_id: AssetId | null; created_at: number; updated_at: number }
+export type Object = { id: ObjectId; folder_id: FolderId | null; name: string; notes: string | null; source_url: string | null; author: string | null; license: string | null; cover_asset_id: AssetId | null; created_at: number; updated_at: number; is_private: boolean }
 /**
  * Role of an asset within an object.
  */
@@ -656,7 +720,7 @@ export type ObjectFull = { object: Object; assets: AttachedAsset[]; tags: Tag[];
  */
 main_project_asset_id: AssetId | null }
 export type ObjectId = number
-export type ObjectSummary = { id: ObjectId; folder_id: FolderId | null; name: string; cover_asset_id: AssetId | null; stl_count: number; gcode_count: number; updated_at: number }
+export type ObjectSummary = { id: ObjectId; folder_id: FolderId | null; name: string; cover_asset_id: AssetId | null; stl_count: number; gcode_count: number; updated_at: number; is_private: boolean }
 /**
  * The configured default printer/filament preset file paths (if any).
  */

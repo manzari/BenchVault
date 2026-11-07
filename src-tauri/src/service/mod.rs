@@ -1,8 +1,10 @@
+pub mod ai;
 pub mod cover;
 pub mod files;
 pub mod folder_import;
 pub mod folders;
 pub mod imports;
+pub mod mcp_settings;
 pub mod migrate_layout;
 pub mod objects;
 pub mod openscad;

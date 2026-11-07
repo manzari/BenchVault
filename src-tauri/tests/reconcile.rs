@@ -1,13 +1,19 @@
 //! Regression test for the gcode-discovery gap: a slicer saves gcode into an
 //! existing object's folder while the app (and its watcher) isn't running, so no
 //! filesystem event is ever seen. `jobs::watcher::reconcile` must pick it up.
+//! Also: reconcile never creates a row that shares another row's directory.
 
+mod common;
+
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use benchvault_lib::domain::AssetKind;
+use benchvault_lib::domain::{AssetId, AssetKind, ObjectId, UpdateObjectPatch};
 use benchvault_lib::jobs::watcher;
 use benchvault_lib::library::Library;
+use benchvault_lib::service::{self, ai};
 use benchvault_lib::{db, repository};
+use common::{seed_canary, Env, Seed, CANARY};
 
 async fn setup() -> (tempfile::TempDir, sqlx::SqlitePool, Arc<Library>) {
     let tmp = tempfile::tempdir().unwrap();
@@ -141,4 +147,213 @@ async fn reconcile_ignores_thumbnails_and_loose_root_files() {
             .unwrap()
             .is_none()
     );
+}
+
+/// Groups of live folders/objects with the same parent and dir_name, i.e. one directory on disk.
+async fn shared_dirs(pool: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM (
+             SELECT 1 FROM (
+                 SELECT parent_id AS p, dir_name FROM folders WHERE deleted_at IS NULL
+                 UNION ALL
+                 SELECT folder_id AS p, dir_name FROM objects WHERE deleted_at IS NULL)
+             GROUP BY p, dir_name HAVING COUNT(*) > 1)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn row_counts(pool: &sqlx::SqlitePool) -> (i64, i64) {
+    let n = |t: &str| format!("SELECT COUNT(*) FROM {t} WHERE deleted_at IS NULL");
+    (
+        sqlx::query_scalar(&n("folders")).fetch_one(pool).await.unwrap(),
+        sqlx::query_scalar(&n("objects")).fetch_one(pool).await.unwrap(),
+    )
+}
+
+/// Relative path and bytes of every seeded file that belongs to a private object.
+async fn private_files(env: &Env, seed: &Seed) -> HashMap<String, Vec<u8>> {
+    let mut out = HashMap::new();
+    for id in [seed.diary, seed.readme, seed.private_gcode, seed.photo, seed.shared_img, seed.shared_3mf] {
+        let rel = repository::assets::get(&env.pool, id).await.unwrap().relative_path;
+        out.insert(rel.clone(), std::fs::read(env.lib.root().join(&rel)).unwrap());
+    }
+    out
+}
+
+fn assert_intact(env: &Env, files: &HashMap<String, Vec<u8>>) {
+    for (rel, bytes) in files {
+        let got = std::fs::read(env.lib.root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        assert_eq!(&got, bytes, "{rel} changed");
+    }
+}
+
+/// Everything `service::ai` can return about the library, as one string.
+async fn ai_dump(env: &Env, terms: &[&str]) -> String {
+    let (pool, lib) = (&env.pool, env.lib.as_ref());
+    let mut out = serde_json::to_string(&ai::list_folders(pool).await.unwrap()).unwrap();
+    out += &serde_json::to_string(&ai::list_tags(pool).await.unwrap()).unwrap();
+    let page = ai::list_objects(pool, ai::FolderScope::All, None, Some(ai::MAX_OBJECT_PAGE), None).await.unwrap();
+    out += &serde_json::to_string(&page).unwrap();
+    for o in &page.items {
+        let full = ai::get_object(pool, o.id).await.unwrap();
+        out += &serde_json::to_string(&full).unwrap();
+        for a in &full.assets {
+            if let Ok(t) = ai::read_asset_text(pool, lib, a.asset.id, Some(ai::MAX_TEXT_BYTES)).await {
+                out += &t.text;
+            }
+            if let Ok(i) = ai::read_asset_image(pool, lib, a.asset.id).await {
+                out += &String::from_utf8_lossy(&i.bytes);
+            }
+        }
+    }
+    for term in terms {
+        out += &serde_json::to_string(&ai::search(pool, term, None, Some(ai::MAX_SEARCH_HITS)).await.unwrap()).unwrap();
+    }
+    out
+}
+
+const TERMS: [&str; 9] = ["CANARY", "loose", "nested", "secret", "files", "part", "vault", "bracket", "hidden"];
+
+#[tokio::test]
+async fn reconcile_skips_a_file_in_a_private_folder_dir() {
+    let env = common::setup().await;
+    let seed = seed_canary(&env).await;
+    let vault = repository::folders::get_dir_name(&env.pool, seed.vault).await.unwrap().unwrap();
+    let before = (row_counts(&env.pool).await, private_files(&env, &seed).await);
+    let loose = env.lib.root().join(&vault).join("loose CANARY.md");
+    std::fs::write(&loose, b"CANARY loose secret").unwrap();
+
+    assert_eq!(watcher::reconcile(&env.pool, &env.lib).await.unwrap(), 0);
+    assert_eq!(row_counts(&env.pool).await, before.0, "no folder or object may be created");
+    assert_eq!(shared_dirs(&env.pool).await, 0);
+    let dump = ai_dump(&env, &TERMS).await;
+    assert!(!dump.contains(CANARY) && !dump.contains("loose"), "leaked: {dump}");
+    assert_intact(&env, &before.1);
+    assert_eq!(std::fs::read(&loose).unwrap(), b"CANARY loose secret");
+}
+
+#[tokio::test]
+async fn reconcile_keeps_a_private_object_subdir_with_the_object() {
+    let env = common::setup().await;
+    let seed = seed_canary(&env).await;
+    let ws = repository::folders::get_dir_name(&env.pool, seed.workshop).await.unwrap().unwrap();
+    let br = repository::objects::get_dir_name(&env.pool, seed.bracket).await.unwrap().unwrap();
+    let before = (row_counts(&env.pool).await, private_files(&env, &seed).await);
+    let sub = env.lib.root().join(&ws).join(&br).join("files");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("part CANARY.txt"), b"CANARY nested secret").unwrap();
+
+    assert_eq!(watcher::reconcile(&env.pool, &env.lib).await.unwrap(), 1);
+    assert_eq!(row_counts(&env.pool).await, before.0, "no folder or object may be created");
+    assert_eq!(shared_dirs(&env.pool).await, 0);
+    let rel = format!("{ws}/{br}/files/part CANARY.txt");
+    let asset = repository::assets::find_by_relative_path(&env.pool, &rel).await.unwrap().expect("tracked");
+    let owners = repository::objects::asset_ids_for_object(&env.pool, seed.bracket).await.unwrap();
+    assert!(owners.contains(&asset.id), "attached to the private object");
+    assert!(ai::get_asset(&env.pool, asset.id).await.is_err());
+    let dump = ai_dump(&env, &TERMS).await;
+    assert!(!dump.contains(CANARY) && !dump.contains("nested secret"), "leaked: {dump}");
+    assert_intact(&env, &before.1);
+}
+
+#[tokio::test]
+async fn reconcile_handles_the_same_collisions_in_public_rows() {
+    let env = common::setup().await;
+    let seed = seed_canary(&env).await;
+    let (pool, root) = (&env.pool, env.lib.root().to_path_buf());
+    let ws = repository::folders::get_dir_name(pool, seed.workshop).await.unwrap().unwrap();
+    let clamp = repository::objects::get_dir_name(pool, seed.clamp).await.unwrap().unwrap();
+    let before = row_counts(pool).await;
+    std::fs::write(root.join(&ws).join("loose.md"), b"loose public").unwrap();
+    std::fs::create_dir_all(root.join(&ws).join(&clamp).join("files/deeper")).unwrap();
+    std::fs::write(root.join(&ws).join(&clamp).join("files/part.txt"), b"public nested part").unwrap();
+    std::fs::write(root.join(&ws).join(&clamp).join("files/deeper/more.md"), b"public deeper").unwrap();
+
+    assert_eq!(watcher::reconcile(pool, &env.lib).await.unwrap(), 2);
+    assert_eq!(row_counts(pool).await, before);
+    assert_eq!(shared_dirs(pool).await, 0);
+    assert!(repository::assets::find_by_relative_path(pool, &format!("{ws}/loose.md")).await.unwrap().is_none());
+    let full = ai::get_object(pool, seed.clamp).await.unwrap();
+    let mut texts = Vec::new();
+    for a in &full.assets {
+        if let Ok(t) = ai::read_asset_text(pool, &env.lib, a.asset.id, None).await {
+            texts.push(t.text);
+        }
+    }
+    assert!(texts.contains(&"public nested part".to_string()) && texts.contains(&"public deeper".to_string()), "{texts:?}");
+
+    // Files under a nested dir stay with the object when it is renamed and moved.
+    ai::update_object(pool, &env.lib, seed.clamp, UpdateObjectPatch { name: Some("Renamed Clamp".into()), ..Default::default() })
+        .await
+        .unwrap();
+    ai::move_object(pool, &env.lib, seed.clamp, None).await.unwrap();
+    for a in repository::objects::get_full(pool, seed.clamp).await.unwrap().assets {
+        assert!(a.asset.relative_path.starts_with("Renamed Clamp/"), "{}", a.asset.relative_path);
+        assert!(root.join(&a.asset.relative_path).is_file(), "{}", a.asset.relative_path);
+    }
+}
+
+#[tokio::test]
+async fn reconcile_makes_a_new_dir_one_object_including_its_subdirs() {
+    let env = common::setup().await;
+    let (pool, root) = (&env.pool, env.lib.root().to_path_buf());
+    std::fs::create_dir_all(root.join("DIY/Widget/sub/deep")).unwrap();
+    std::fs::write(root.join("DIY/Widget/sub/deep/c.md"), b"c").unwrap();
+    std::fs::write(root.join("DIY/Widget/sub/b.stl"), b"solid b\nendsolid b\n").unwrap();
+    std::fs::write(root.join("DIY/Widget/a.stl"), b"solid a\nendsolid a\n").unwrap();
+
+    assert_eq!(watcher::reconcile(pool, &env.lib).await.unwrap(), 3);
+    assert_eq!(row_counts(pool).await, (1, 1));
+    assert_eq!(shared_dirs(pool).await, 0);
+    let folder = repository::folders::find_by_parent_and_dir(pool, None, "DIY").await.unwrap().unwrap();
+    let widget = repository::objects::find_by_folder_and_dir(pool, Some(folder.id), "Widget").await.unwrap().unwrap();
+    assert_eq!(repository::objects::asset_ids_for_object(pool, widget.id).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn no_row_shares_a_directory_with_a_private_one_after_reconcile() {
+    let env = common::setup().await;
+    let seed = seed_canary(&env).await;
+    let (pool, lib, root) = (&env.pool, env.lib.as_ref(), env.lib.root().to_path_buf());
+    let dir = |p: &str| root.join(p);
+    let vault = repository::folders::get_dir_name(pool, seed.vault).await.unwrap().unwrap();
+    let deep = repository::folders::get_dir_name(pool, seed.deep).await.unwrap().unwrap();
+    let ws = repository::folders::get_dir_name(pool, seed.workshop).await.unwrap().unwrap();
+    let br = repository::objects::get_dir_name(pool, seed.bracket).await.unwrap().unwrap();
+    let files = private_files(&env, &seed).await;
+    let max_object: i64 = sqlx::query_scalar("SELECT MAX(id) FROM objects").fetch_one(pool).await.unwrap();
+    std::fs::write(dir(&vault).join("loose.md"), b"x").unwrap();
+    std::fs::write(dir(&vault).join(&deep).join("loose.md"), b"y").unwrap();
+    std::fs::write(dir(&ws).join("loose.md"), b"z").unwrap();
+    std::fs::create_dir_all(dir(&ws).join(&br).join("files")).unwrap();
+    std::fs::write(dir(&ws).join(&br).join("files/part.txt"), b"w").unwrap();
+
+    watcher::reconcile(pool, lib).await.unwrap();
+    assert_eq!(shared_dirs(pool).await, 0);
+
+    // What the AI can rename or move must never carry a private directory along (probe p6).
+    let page = ai::list_objects(pool, ai::FolderScope::All, None, Some(ai::MAX_OBJECT_PAGE), None).await.unwrap();
+    for (i, o) in page.items.iter().enumerate() {
+        let patch = UpdateObjectPatch { name: Some(format!("Moved {i}")), ..Default::default() };
+        ai::update_object(pool, lib, o.id, patch).await.unwrap();
+        ai::move_object(pool, lib, o.id, Some(seed.workshop)).await.unwrap();
+        ai::move_object(pool, lib, o.id, None).await.unwrap();
+    }
+    assert_intact(&env, &files);
+
+    // Deleting anything reconcile created must not delete private files (probe p7).
+    let created: Vec<i64> = sqlx::query_scalar("SELECT id FROM objects WHERE id > ? AND deleted_at IS NULL")
+        .bind(max_object)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    for id in created {
+        service::objects::delete(pool, lib, ObjectId(id)).await.unwrap();
+    }
+    assert_intact(&env, &files);
+    assert!(dir(&vault).is_dir() && dir(&ws).join(&br).is_dir());
+    let diary: AssetId = seed.diary;
+    assert!(ai::get_asset(pool, diary).await.is_err());
 }

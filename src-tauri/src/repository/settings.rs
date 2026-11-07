@@ -10,6 +10,10 @@ pub mod keys {
     pub const USB_AUTO_SYNC: &str = "usb.auto_sync";
     pub const STL_PREVIEW_MAX_BYTES: &str = "viewer.stl_preview_max_bytes";
     pub const GCODE_CLEAN_KOBRA: &str = "gcode.clean_kobra";
+    pub const MCP_ENABLED: &str = "mcp.enabled";
+    pub const MCP_PORT: &str = "mcp.port";
+    pub const MCP_TOKEN: &str = "mcp.token";
+    pub const MCP_ACCESS: &str = "mcp.access";
 }
 
 pub async fn get(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
@@ -18,6 +22,14 @@ pub async fn get(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|r| r.get::<String, _>("value")))
+}
+
+pub async fn values_with_prefix(pool: &SqlitePool, prefix: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT value FROM app_settings WHERE substr(key, 1, length(?)) = ?")
+        .bind(prefix)
+        .bind(prefix)
+        .fetch_all(pool)
+        .await
 }
 
 pub async fn put(pool: &SqlitePool, key: &str, value: &str) -> sqlx::Result<()> {

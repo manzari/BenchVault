@@ -33,6 +33,7 @@ import { open as openDialog, ask } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import type { MountedDrive } from "../lib/types";
 import { api } from "../lib/api";
+import { McpAccessCard } from "../components/McpAccessCard";
 import { useUsbStore } from "../lib/stores/usb";
 import { useUiStore } from "../lib/stores/ui";
 
@@ -229,6 +230,8 @@ export function SettingsPage() {
       <KobraCleanCard />
 
       <StlPreviewCard />
+
+      <McpAccessCard />
 
       <AboutCard />
 

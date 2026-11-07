@@ -20,6 +20,7 @@ pub struct Object {
     pub cover_asset_id: Option<AssetId>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub is_private: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -31,6 +32,7 @@ pub struct ObjectSummary {
     pub stl_count: i64,
     pub gcode_count: i64,
     pub updated_at: i64,
+    pub is_private: bool,
 }
 
 /// An asset attached to an object plus role + sort info plus type-specific metadata.

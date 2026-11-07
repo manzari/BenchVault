@@ -6,7 +6,7 @@
 //! Public repos need no credentials; an optional per-host token (settings key
 //! `git.token.<host>`) unlocks private repos and higher rate limits.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use sqlx::SqlitePool;
 
@@ -15,7 +15,7 @@ use crate::library::Library;
 use crate::service::folder_import::{self, DirObjectMeta};
 use crate::service::{ServiceError, ServiceResult};
 
-use super::http::{http_client, http_err};
+use super::http::{http_err, https_only_client};
 use super::{ImportSource, UrlImportReport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,19 +69,69 @@ pub fn parse_git_target(input: &str) -> Option<GitTarget> {
         return None;
     }
     let host = url.host_str()?.to_ascii_lowercase();
-    let base = format!("{}://{}", url.scheme(), host);
     let segments: Vec<String> = url
         .path_segments()?
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .collect();
 
+    // Known hosts may get a stored token, so they are always reached over https.
     match host.trim_start_matches("www.") {
-        "github.com" => parse_github(base, &segments, raw),
-        "gitlab.com" => parse_gitlab(base, &segments, raw),
-        "codeberg.org" => parse_gitea(base, &segments, raw),
-        _ => parse_generic(base, &host, &segments, raw),
+        "github.com" => parse_github("https://github.com".into(), &segments, raw),
+        "gitlab.com" => parse_gitlab("https://gitlab.com".into(), &segments, raw),
+        "codeberg.org" => parse_gitea("https://codeberg.org".into(), &segments, raw),
+        _ => parse_generic(format!("{}://{}", url.scheme(), host), &host, &segments, raw),
     }
+}
+
+const BAD_SUBPATH: &str = "unsupported path in the repository URL";
+
+/// Repo-relative path for a URL subpath. Only plain names are accepted (no `.`, `..`, `:`, `\`
+/// or empty parts), so no root, drive or UNC prefix can make the join leave the repo on any OS.
+fn subpath_rel(sub: &str) -> ServiceResult<PathBuf> {
+    let bad = || ServiceError::Validation(BAD_SUBPATH.into());
+    let mut out = PathBuf::new();
+    for part in sub.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains([':', '\\', '\0']) {
+            return Err(bad());
+        }
+        let mut comps = Path::new(part).components();
+        if !matches!((comps.next(), comps.next()), (Some(Component::Normal(_)), None)) {
+            return Err(bad());
+        }
+        out.push(part);
+    }
+    Ok(out)
+}
+
+/// The directory to ingest: the repo root, or `rel` below it if it resolves inside the repo.
+fn ingest_dir(repo_root: &Path, rel: Option<&Path>) -> ServiceResult<PathBuf> {
+    let Some(rel) = rel else {
+        return Ok(repo_root.to_path_buf());
+    };
+    let missing = || ServiceError::Other(format!("path not found in repository: {}", rel.display()));
+    let root = repo_root.canonicalize()?;
+    let dir = root.join(rel).canonicalize().map_err(|_| missing())?;
+    if !dir.starts_with(&root) {
+        return Err(ServiceError::Validation(BAD_SUBPATH.into()));
+    }
+    if !dir.is_dir() {
+        return Err(missing());
+    }
+    Ok(dir)
+}
+
+/// A stored token only ever goes out with an https request.
+fn token_for<'a>(url: &str, token: Option<&'a str>) -> Option<&'a str> {
+    token.filter(|_| url.starts_with("https://"))
+}
+
+fn gitea_archive_url(target: &GitTarget, reference: &str) -> String {
+    format!("{}/{}/{}/archive/{reference}.zip", target.base, target.owner, target.repo)
+}
+
+fn gitea_repo_api_url(target: &GitTarget) -> String {
+    format!("{}/api/v1/repos/{}/{}", target.base, target.owner, target.repo)
 }
 
 fn join_subpath(parts: &[String], drop_last_file: bool) -> Option<String> {
@@ -208,6 +258,7 @@ pub async fn import(
     target: GitTarget,
     folder_id: Option<FolderId>,
 ) -> ServiceResult<UrlImportReport> {
+    let subpath = target.subpath.as_deref().map(subpath_rel).transpose()?;
     let staging = tempfile::Builder::new()
         .prefix("gcf-git-")
         .tempdir()
@@ -218,21 +269,12 @@ pub async fn import(
     let repo_root = match target.host {
         GitHost::Generic => clone_repo(&target, staging.path()).await?,
         _ => {
-            let client = http_client()?;
+            let client = https_only_client()?;
             download_and_extract(&client, &target, token.as_deref(), staging.path()).await?
         }
     };
 
-    let ingest_dir = match target.subpath.as_deref() {
-        Some(sub) => repo_root.join(sub),
-        None => repo_root,
-    };
-    if !ingest_dir.is_dir() {
-        return Err(ServiceError::Other(format!(
-            "path not found in repository: {}",
-            target.subpath.as_deref().unwrap_or("/")
-        )));
-    }
+    let ingest_dir = ingest_dir(&repo_root, subpath.as_deref())?;
 
     let meta = DirObjectMeta {
         name: target.object_name(),
@@ -323,7 +365,7 @@ async fn archive_request(
                 ),
             };
             let mut req = client.get(&url).header("Accept", "application/vnd.github+json");
-            if let Some(t) = token {
+            if let Some(t) = token_for(&url, token) {
                 req = req.bearer_auth(t);
             }
             Ok((url, req))
@@ -336,7 +378,7 @@ async fn archive_request(
                 url.push_str(&format!("?sha={}", percent_encode_path(r)));
             }
             let mut req = client.get(&url);
-            if let Some(t) = token {
+            if let Some(t) = token_for(&url, token) {
                 req = req.header("PRIVATE-TOKEN", t);
             }
             Ok((url, req))
@@ -346,9 +388,9 @@ async fn archive_request(
                 Some(r) => r.clone(),
                 None => gitea_default_branch(client, target, token).await?,
             };
-            let url = format!("{}/{}/{}/archive/{reference}.zip", target.base, target.owner, target.repo);
+            let url = gitea_archive_url(target, &reference);
             let mut req = client.get(&url);
-            if let Some(t) = token {
+            if let Some(t) = token_for(&url, token) {
                 req = req.header("Authorization", format!("token {t}"));
             }
             Ok((url, req))
@@ -362,9 +404,9 @@ async fn gitea_default_branch(
     target: &GitTarget,
     token: Option<&str>,
 ) -> ServiceResult<String> {
-    let url = format!("{}/api/v1/repos/{}/{}", target.base, target.owner, target.repo);
+    let url = gitea_repo_api_url(target);
     let mut req = client.get(&url);
-    if let Some(t) = token {
+    if let Some(t) = token_for(&url, token) {
         req = req.header("Authorization", format!("token {t}"));
     }
     let resp = req.send().await.map_err(http_err)?.error_for_status().map_err(http_err)?;
@@ -535,5 +577,66 @@ mod tests {
     #[test]
     fn percent_encodes_slashes() {
         assert_eq!(percent_encode_path("group/sub/repo"), "group%2Fsub%2Frepo");
+    }
+
+    #[test]
+    fn known_hosts_always_use_https() {
+        for (url, base) in [
+            ("http://codeberg.org/o/r", "https://codeberg.org"),
+            ("http://www.codeberg.org/o/r/src/branch/main/stl", "https://codeberg.org"),
+            ("http://github.com/o/r", "https://github.com"),
+            ("http://www.gitlab.com/g/r", "https://gitlab.com"),
+        ] {
+            let g = t(url);
+            assert_eq!(g.base, base, "{url}");
+            assert!(g.clone_url.starts_with(&format!("{base}/")), "{url}");
+            assert_eq!(host_key(&g), base.trim_start_matches("https://"));
+        }
+        let g = t("http://codeberg.org/o/r");
+        assert_eq!(gitea_archive_url(&g, "main"), "https://codeberg.org/o/r/archive/main.zip");
+        assert_eq!(gitea_repo_api_url(&g), "https://codeberg.org/api/v1/repos/o/r");
+        assert_eq!(t("http://git.example.com/me/thing.git").base, "http://git.example.com");
+    }
+
+    #[test]
+    fn tokens_only_go_out_over_https() {
+        assert_eq!(token_for("https://codeberg.org/x", Some("t")), Some("t"));
+        assert_eq!(token_for("http://codeberg.org/x", Some("t")), None);
+        assert_eq!(token_for("HTTP://codeberg.org/x", Some("t")), None);
+        assert_eq!(token_for("https://codeberg.org/x", None), None);
+    }
+
+    #[test]
+    fn subpaths_must_be_plain_names() {
+        assert_eq!(subpath_rel("models/brackets").unwrap(), PathBuf::from("models").join("brackets"));
+        assert_eq!(subpath_rel("a b/c-d_e.f").unwrap(), PathBuf::from("a b").join("c-d_e.f"));
+        for bad in [
+            "C:", "C:foo", "c:/x", "C:\\Users", "\\\\server\\share", "//server/share", "/etc", "..",
+            "a/../b", ".", "a/./b", "a\\b", "a//b", "", "a/", "x/\0", "\\\\?\\C:\\x",
+        ] {
+            assert!(matches!(subpath_rel(bad), Err(ServiceError::Validation(_))), "{bad:?}");
+        }
+        let g = t("https://github.com/o/r/tree/main/C:");
+        assert!(matches!(subpath_rel(g.subpath.as_deref().unwrap()), Err(ServiceError::Validation(_))));
+    }
+
+    #[test]
+    fn ingest_dir_stays_inside_the_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(repo.join("models/brackets")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("outside")).unwrap();
+        let canon = repo.canonicalize().unwrap();
+        assert_eq!(ingest_dir(&repo, None).unwrap(), repo);
+        assert_eq!(
+            ingest_dir(&repo, Some(Path::new("models/brackets"))).unwrap(),
+            canon.join("models/brackets")
+        );
+        assert!(matches!(ingest_dir(&repo, Some(Path::new("missing"))), Err(ServiceError::Other(_))));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(tmp.path().join("outside"), repo.join("escape")).unwrap();
+            assert!(matches!(ingest_dir(&repo, Some(Path::new("escape"))), Err(ServiceError::Validation(_))));
+        }
     }
 }

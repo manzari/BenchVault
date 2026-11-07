@@ -1,12 +1,15 @@
 import { ActionIcon, AspectRatio, Card, Group, Text, Badge, Image, Stack, Tooltip } from "@mantine/core";
-import { Icon3dCubeSphere, IconFileCode, IconFolderOpen, IconCube } from "@tabler/icons-react";
+import { Icon3dCubeSphere, IconFileCode, IconFolderOpen, IconCube, IconLock } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import type { ObjectSummary } from "../lib/types";
 import { api } from "../lib/api";
+import { AI_HIDDEN_HINT, objectPrivacy, useLibraryStore } from "../lib/stores/library";
 
 export function ObjectCard({ obj }: { obj: ObjectSummary }) {
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const folders = useLibraryStore((s) => s.folders);
+  const privacy = useMemo(() => objectPrivacy(folders, obj), [folders, obj]);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +92,17 @@ export function ObjectCard({ obj }: { obj: ObjectSummary }) {
           <Badge variant="light" color="grape" leftSection={<IconFileCode size={12} />}>
             {obj.gcode_count}
           </Badge>
+          {privacy.effective && (
+            <Tooltip
+              multiline
+              w={240}
+              label={privacy.via ? `Private via folder "${privacy.via.name}". ${AI_HIDDEN_HINT}` : AI_HIDDEN_HINT}
+            >
+              <Badge variant="light" color="gray" leftSection={<IconLock size={12} />}>
+                Hidden from AI
+              </Badge>
+            </Tooltip>
+          )}
         </Group>
       </Stack>
     </Card>

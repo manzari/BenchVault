@@ -23,6 +23,8 @@ import type {
   NewProjectOutcome,
   OrcaPresets,
   OrcaDefaults,
+  McpAccess,
+  McpStatus,
 } from "./types";
 
 export const api = {
@@ -34,6 +36,8 @@ export const api = {
   moveFolder: (id: number, new_parent: number | null) =>
     invoke<void>("move_folder", { id, newParent: new_parent }),
   deleteFolder: (id: number) => invoke<void>("delete_folder", { id }),
+  setFolderPrivate: (id: number, is_private: boolean) =>
+    invoke<Folder>("set_folder_private", { id, isPrivate: is_private }),
 
   // objects
   listObjects: (folder_id: number | null) =>
@@ -48,6 +52,8 @@ export const api = {
     invoke<void>("move_object", { id, folderId: folder_id }),
   setMainProject: (object_id: number, asset_id: number) =>
     invoke<void>("set_main_project", { objectId: object_id, assetId: asset_id }),
+  setObjectPrivate: (id: number, is_private: boolean) =>
+    invoke<Obj>("set_object_private", { id, isPrivate: is_private }),
 
   // files
   addStl: (object_id: number, source_path: string) =>
@@ -114,6 +120,13 @@ export const api = {
     invoke<void>("set_clean_kobra_gcode", { enabled }),
   getUsbAutoSync: () => invoke<boolean>("get_usb_auto_sync"),
   setUsbAutoSync: (enabled: boolean) => invoke<void>("set_usb_auto_sync", { enabled }),
+
+  // mcp server (every call returns the resulting status)
+  getMcpStatus: () => invoke<McpStatus>("get_mcp_status"),
+  setMcpEnabled: (enabled: boolean) => invoke<McpStatus>("set_mcp_enabled", { enabled }),
+  setMcpPort: (port: number) => invoke<McpStatus>("set_mcp_port", { port }),
+  setMcpAccess: (access: McpAccess) => invoke<McpStatus>("set_mcp_access", { access }),
+  regenerateMcpToken: () => invoke<McpStatus>("regenerate_mcp_token"),
 
   // system
   revealObjectInExplorer: (object_id: number) =>

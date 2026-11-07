@@ -69,6 +69,16 @@ pub async fn set_main_project(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn set_object_private(
+    state: State<'_, AppState>,
+    id: ObjectId,
+    is_private: bool,
+) -> Result<Object, AppError> {
+    Ok(service::objects::set_private(&state.db, id, is_private).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn move_object(
     state: State<'_, AppState>,
     id: ObjectId,

@@ -7,6 +7,9 @@ import {
   IconFolderOpen,
   IconFolderPlus,
   IconHome,
+  IconLock,
+  IconRobot,
+  IconRobotOff,
   IconTrash,
 } from "@tabler/icons-react";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -14,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Folder, ObjectSummary } from "../lib/types";
 import { api } from "../lib/api";
 import { withErrorToast } from "../lib/errors";
+import { AI_HIDDEN_HINT, confirmMoveOutOfPrivate, privacyResolver } from "../lib/stores/library";
 
 interface Props {
   folders: Folder[];
@@ -137,6 +141,7 @@ export function FolderTree({
     },
   };
   const tree = useMemo(() => buildTree(folders), [folders]);
+  const privacy = useMemo(() => privacyResolver(folders), [folders]);
   const objectsByFolder = useMemo(() => {
     const m = new Map<number | null, ObjectSummary[]>();
     objects.forEach((o) => {
@@ -294,6 +299,15 @@ export function FolderTree({
       if (target === undefined) return;
       const dragged = objects.find((x) => x.id === cur.id);
       if (dragged && (dragged.folder_id ?? null) === target) return;
+      if (
+        dragged &&
+        !(await confirmMoveOutOfPrivate(
+          folders,
+          { name: dragged.name, is_private: dragged.is_private, folderId: dragged.folder_id ?? null },
+          target,
+        ))
+      )
+        return;
       const ok = await withErrorToast("Could not move object", () =>
         api.moveObject(cur.id, target),
       );
@@ -368,6 +382,14 @@ export function FolderTree({
     const objs = objectsByFolder.get(n.folder.id) ?? [];
     const hasContent = kids.length > 0 || objs.length > 0;
     const isDropHover = drag?.started && drag.hoverFolderId === n.folder.id;
+    const p = privacy.folder(n.folder);
+    const lock = p.effective ? (
+      <Tooltip label={p.own ? "Hidden from AI" : `Hidden from AI via folder "${p.via?.name}"`}>
+        <span style={{ display: "inline-flex", opacity: p.own ? 0.9 : 0.35 }} aria-label="Hidden from AI">
+          <IconLock size={12} />
+        </span>
+      </Tooltip>
+    ) : undefined;
     return (
       // data-drop-folder-id wraps the entire folder subtree so drops on children
       // (objects, sub-folders, empty content area) all resolve to this folder.
@@ -400,6 +422,7 @@ export function FolderTree({
               active={selectedFolderId === n.folder.id}
               label={n.folder.name}
               leftSection={isOpen ? <IconFolderOpen size={16} /> : <IconFolder size={16} />}
+              rightSection={lock}
               onClick={() => {
                 if (selectedFolderId === n.folder.id) {
                   startRename({ kind: "folder", id: n.folder.id, initial: n.folder.name });
@@ -412,6 +435,32 @@ export function FolderTree({
           <Tooltip label="New subfolder">
             <ActionIcon variant="subtle" size="sm" onClick={() => setAdding({ parent: n.folder.id })}>
               <IconFolderPlus size={14} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip
+            multiline
+            w={240}
+            label={
+              <>
+                <div>{p.own ? "Show to AI" : "Hide from AI"}</div>
+                <div style={{ opacity: 0.75 }}>
+                  {p.own && p.via ? `Stays hidden via folder "${p.via.name}".` : AI_HIDDEN_HINT}
+                </div>
+              </>
+            }
+          >
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              aria-label={p.own ? "Show to AI" : "Hide from AI"}
+              onClick={async () => {
+                const ok = await withErrorToast("Could not change AI visibility", () =>
+                  api.setFolderPrivate(n.folder.id, !n.folder.is_private),
+                );
+                if (ok.ok) onMutated();
+              }}
+            >
+              {p.own ? <IconRobot size={14} /> : <IconRobotOff size={14} />}
             </ActionIcon>
           </Tooltip>
           <Tooltip label="Delete">

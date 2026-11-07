@@ -4,10 +4,12 @@ pub mod domain;
 pub mod events;
 pub mod jobs;
 pub mod library;
+pub mod mcp;
 pub mod parsers;
 pub mod repository;
 pub mod service;
 
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tauri::Manager;
 use tauri_specta::{collect_commands, Builder as SpectaBuilder};
@@ -18,6 +20,7 @@ pub struct AppState {
     pub usb_sync_lock: Arc<tokio::sync::Mutex<()>>,
     pub scad_render_lock: Arc<tokio::sync::Mutex<()>>,
     pub autosync: jobs::autosync::AutoSync,
+    pub mcp: Arc<mcp::McpController>,
 }
 
 pub fn build_specta_builder() -> SpectaBuilder<tauri::Wry> {
@@ -28,6 +31,7 @@ pub fn build_specta_builder() -> SpectaBuilder<tauri::Wry> {
         commands::folders::rename_folder,
         commands::folders::move_folder,
         commands::folders::delete_folder,
+        commands::folders::set_folder_private,
         // objects
         commands::objects::list_objects,
         commands::objects::list_all_objects,
@@ -37,6 +41,7 @@ pub fn build_specta_builder() -> SpectaBuilder<tauri::Wry> {
         commands::objects::delete_object,
         commands::objects::move_object,
         commands::objects::set_main_project,
+        commands::objects::set_object_private,
         // files
         commands::files::add_stl,
         commands::files::add_scad,
@@ -70,6 +75,12 @@ pub fn build_specta_builder() -> SpectaBuilder<tauri::Wry> {
         commands::settings::set_clean_kobra_gcode,
         commands::settings::get_usb_auto_sync,
         commands::settings::set_usb_auto_sync,
+        // mcp server
+        commands::mcp::get_mcp_status,
+        commands::mcp::set_mcp_enabled,
+        commands::mcp::set_mcp_port,
+        commands::mcp::set_mcp_access,
+        commands::mcp::regenerate_mcp_token,
         // usb sync
         commands::usb::list_mounted_drives,
         commands::usb::register_usb_target,
@@ -192,15 +203,41 @@ pub fn run() {
                     Arc::clone(&usb_sync_lock),
                 );
 
+                let change_handle = handle.clone();
+                let change_sync = autosync.clone();
+                let mcp = Arc::new(mcp::McpController::new(mcp::McpDeps {
+                    pool: pool.clone(),
+                    library: Arc::clone(&library),
+                    write_enabled: Arc::new(AtomicBool::new(false)),
+                    on_change: Arc::new(move || {
+                        events::emit(&change_handle, events::AppEvent::LibraryChanged);
+                        change_sync.ping();
+                    }),
+                }));
+                let (mcp_pool, mcp_ctl) = (pool.clone(), Arc::clone(&mcp));
+
                 handle.manage(AppState {
                     db: pool,
                     library,
                     usb_sync_lock,
                     scad_render_lock: Arc::new(tokio::sync::Mutex::new(())),
                     autosync: autosync.clone(),
+                    mcp,
                 });
 
                 jobs::watcher::spawn(watcher_pool, watcher_library, watcher_handle, autosync);
+
+                // Detached: a bind failure only shows up in the MCP status, never blocks launch.
+                tauri::async_runtime::spawn(async move {
+                    match commands::mcp::sync_server(&mcp_pool, &mcp_ctl).await {
+                        Ok(s) => {
+                            if let Some(e) = s.error {
+                                eprintln!("[mcp] {e}");
+                            }
+                        }
+                        Err(e) => eprintln!("[mcp] {e}"),
+                    }
+                });
             });
 
             Ok(())

@@ -13,6 +13,7 @@ import {
   Select,
   Skeleton,
   Stack,
+  Switch,
   Text,
   Title,
   Tooltip,
@@ -21,6 +22,7 @@ import {
   IconChevronDown,
   IconCube,
   IconFolderOpen,
+  IconLock,
   IconPin,
   IconPinFilled,
   IconPlus,
@@ -45,7 +47,12 @@ import { AttachmentStrip } from "../components/AttachmentStrip";
 import { TagInput, TagBadges } from "../components/TagInput";
 import { EditableText, EditableTextarea } from "../components/Editable";
 import { EmptyState } from "../components/EmptyState";
-import { useLibraryStore } from "../lib/stores/library";
+import {
+  AI_HIDDEN_HINT,
+  confirmMoveOutOfPrivate,
+  objectPrivacy,
+  useLibraryStore,
+} from "../lib/stores/library";
 
 const MODEL_EXTS = ["stl", "3mf", "obj", "step", "stp"];
 
@@ -170,6 +177,7 @@ export function ObjectDetailPage() {
   );
   const mainProjectId = data.main_project_asset_id;
   const mainProject = projects.find((a) => a.asset.id === mainProjectId) ?? null;
+  const privacy = objectPrivacy(folders, data.object);
 
   const patch = async (p: Parameters<typeof api.updateObject>[1]) => {
     const ok = await withErrorToast("Could not save changes", () => api.updateObject(id, p));
@@ -264,6 +272,16 @@ export function ObjectDetailPage() {
     if (ok.ok) await load();
   };
 
+  const setPrivate = async (next: boolean) => {
+    const ok = await withErrorToast("Could not change AI visibility", () =>
+      api.setObjectPrivate(id, next),
+    );
+    if (!ok.ok) return;
+    await load();
+    await refreshAllObjects();
+    await refreshObjects();
+  };
+
   const handleDelete = async () => {
     if (!(await ask(`Delete object "${data.object.name}"? It will be hidden from the library.`, { title: "Delete object", kind: "warning" }))) return;
     const ok = await withErrorToast("Could not delete object", () => api.deleteObject(id));
@@ -278,14 +296,28 @@ export function ObjectDetailPage() {
       {/* Header */}
       <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
         <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
-          <Box>
-            <EditableText
-              value={data.object.name}
-              size="lg"
-              fw={700}
-              onSave={(next) => patch({ name: next || data.object.name })}
-            />
-          </Box>
+          <Group gap={6} wrap="nowrap" align="center">
+            {privacy.effective && (
+              <Tooltip
+                label={privacy.own ? "Hidden from AI" : `Hidden from AI via folder "${privacy.via?.name}"`}
+              >
+                <span
+                  style={{ display: "inline-flex", flexShrink: 0, opacity: privacy.own ? 0.9 : 0.4 }}
+                  aria-label="Hidden from AI"
+                >
+                  <IconLock size={18} />
+                </span>
+              </Tooltip>
+            )}
+            <Box style={{ flex: 1, minWidth: 0 }}>
+              <EditableText
+                value={data.object.name}
+                size="lg"
+                fw={700}
+                onSave={(next) => patch({ name: next || data.object.name })}
+              />
+            </Box>
+          </Group>
           {data.tags.length > 0 && <TagBadges tags={data.tags} />}
         </Stack>
         <Group gap="xs">
@@ -344,8 +376,19 @@ export function ObjectDetailPage() {
                   ]}
                   value={data.object.folder_id != null ? String(data.object.folder_id) : ""}
                   onChange={async (v) => {
+                    const target = v && v.length > 0 ? Number(v) : null;
+                    const proceed = await confirmMoveOutOfPrivate(
+                      folders,
+                      {
+                        name: data.object.name,
+                        is_private: data.object.is_private,
+                        folderId: data.object.folder_id ?? null,
+                      },
+                      target,
+                    );
+                    if (!proceed) return;
                     const ok = await withErrorToast("Could not move object", () =>
-                      api.moveObject(id, v && v.length > 0 ? Number(v) : null),
+                      api.moveObject(id, target),
                     );
                     if (!ok.ok) return;
                     await load();
@@ -354,6 +397,26 @@ export function ObjectDetailPage() {
                   }}
                   clearable
                 />
+              </Section>
+
+              <Section label="AI access">
+                <Tooltip label={AI_HIDDEN_HINT} multiline w={240} position="top-start">
+                  <Box style={{ alignSelf: "flex-start" }}>
+                    <Switch
+                      size="sm"
+                      label="Hide from AI"
+                      description={
+                        !privacy.via
+                          ? undefined
+                          : privacy.own
+                            ? `Also hidden via folder "${privacy.via.name}"`
+                            : `Already hidden via folder "${privacy.via.name}". Turn on to keep it hidden if moved out.`
+                      }
+                      checked={privacy.own}
+                      onChange={(e) => setPrivate(e.currentTarget.checked)}
+                    />
+                  </Box>
+                </Tooltip>
               </Section>
 
               <Divider />

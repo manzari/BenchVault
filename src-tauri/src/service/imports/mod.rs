@@ -66,6 +66,40 @@ pub async fn import_from_url(
     )))
 }
 
+/// True when `import_from_url` would dispatch `url` to an importer.
+pub fn is_supported_url(url: &str) -> bool {
+    thingiverse::parse_thing_id(url).is_some()
+        || myminifactory::parse_object_id(url).is_some()
+        || git::parse_git_target(url).is_some()
+}
+
+/// Stricter `is_supported_url` for AI clients: an https URL on the host of the importer it
+/// dispatches to, which must be Thingiverse, MyMiniFactory, GitHub, GitLab or Codeberg. Generic
+/// `.git` URLs are refused: they would clone any host with the user's git credentials.
+pub fn is_known_provider_url(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url.trim()) else { return false };
+    if u.scheme() != "https" || u.port().is_some() || !u.username().is_empty() || u.password().is_some() {
+        return false;
+    }
+    let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
+    if thingiverse::parse_thing_id(url).is_some() {
+        return matches!(host.as_str(), "thingiverse.com" | "www.thingiverse.com");
+    }
+    if myminifactory::parse_object_id(url).is_some() {
+        return true;
+    }
+    git::parse_git_target(url).is_some_and(|t| t.host != git::GitHost::Generic)
+}
+
+/// Every stored import credential, so messages leaving the app can be scrubbed of them.
+pub async fn stored_secrets(pool: &SqlitePool) -> ServiceResult<Vec<String>> {
+    let mut out = repository::settings::values_with_prefix(pool, GIT_TOKEN_PREFIX).await?;
+    out.extend(get_thingiverse_token(pool).await?);
+    out.extend(get_myminifactory_key(pool).await?);
+    out.retain(|s| !s.trim().is_empty());
+    Ok(out)
+}
+
 const MYMINIFACTORY_KEY: &str = "myminifactory.api_key";
 
 pub async fn get_myminifactory_key(pool: &SqlitePool) -> ServiceResult<Option<String>> {
@@ -106,4 +140,40 @@ pub async fn set_thingiverse_token(pool: &SqlitePool, token: Option<&str>) -> Se
         None => repository::settings::delete(pool, THINGIVERSE_TOKEN_KEY).await?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_known_provider_url, is_supported_url};
+
+    #[test]
+    fn ai_imports_only_known_providers_over_https() {
+        for u in [
+            "https://www.thingiverse.com/thing:1",
+            "https://thingiverse.com/thing:1/files",
+            "https://www.myminifactory.com/object/x-1",
+            "https://github.com/a/b",
+            "https://www.github.com/a/b/tree/main/x",
+            "https://gitlab.com/g/s/r",
+            "https://codeberg.org/o/r/src/branch/main/stl",
+        ] {
+            assert!(is_known_provider_url(u), "{u}");
+        }
+        for u in [
+            "http://github.com/a/b",
+            "http://www.thingiverse.com/thing:1",
+            "http://codeberg.org/o/r",
+            "https://git.example.com/a/b.git",
+            "http://127.0.0.1:8080/a/b.git",
+            "https://github.com:8443/a/b",
+            "https://u:p@github.com/a/b",
+            "https://example.com/thing:1",
+            "https://example.com/things/1",
+            "ftp://github.com/a/b",
+            "not a url",
+        ] {
+            assert!(!is_known_provider_url(u), "{u}");
+        }
+        assert!(is_supported_url("https://git.example.com/a/b.git"), "the app keeps generic git");
+    }
 }

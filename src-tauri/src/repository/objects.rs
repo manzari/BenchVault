@@ -20,6 +20,7 @@ fn map_object(r: sqlx::sqlite::SqliteRow) -> Object {
         cover_asset_id: r.try_get::<Option<i64>, _>("cover_asset_id").unwrap_or(None).map(AssetId),
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
+        is_private: r.get::<i64, _>("is_private") != 0,
     }
 }
 
@@ -129,7 +130,7 @@ pub async fn list_in_folder(pool: &SqlitePool, folder_id: Option<FolderId>) -> s
     // Folder filter: NULL parent ⇒ root, otherwise specific folder.
     let rows = if let Some(f) = folder_id {
         sqlx::query(
-            "SELECT o.id, o.folder_id, o.name, o.cover_asset_id, o.updated_at,
+            "SELECT o.id, o.folder_id, o.name, o.cover_asset_id, o.updated_at, o.is_private,
                     SUM(CASE WHEN oa.role = 'stl_part' THEN 1 ELSE 0 END) AS stl_count,
                     SUM(CASE WHEN oa.role = 'gcode' THEN 1 ELSE 0 END) AS gcode_count
              FROM objects o
@@ -143,7 +144,7 @@ pub async fn list_in_folder(pool: &SqlitePool, folder_id: Option<FolderId>) -> s
         .await?
     } else {
         sqlx::query(
-            "SELECT o.id, o.folder_id, o.name, o.cover_asset_id, o.updated_at,
+            "SELECT o.id, o.folder_id, o.name, o.cover_asset_id, o.updated_at, o.is_private,
                     SUM(CASE WHEN oa.role = 'stl_part' THEN 1 ELSE 0 END) AS stl_count,
                     SUM(CASE WHEN oa.role = 'gcode' THEN 1 ELSE 0 END) AS gcode_count
              FROM objects o
@@ -166,13 +167,14 @@ pub async fn list_in_folder(pool: &SqlitePool, folder_id: Option<FolderId>) -> s
             stl_count: r.try_get::<Option<i64>, _>("stl_count").ok().flatten().unwrap_or(0),
             gcode_count: r.try_get::<Option<i64>, _>("gcode_count").ok().flatten().unwrap_or(0),
             updated_at: r.get("updated_at"),
+            is_private: r.get::<i64, _>("is_private") != 0,
         })
         .collect())
 }
 
 pub async fn list_all(pool: &SqlitePool) -> sqlx::Result<Vec<ObjectSummary>> {
     let rows = sqlx::query(
-        "SELECT o.id, o.folder_id, o.name, o.cover_asset_id, o.updated_at,
+        "SELECT o.id, o.folder_id, o.name, o.cover_asset_id, o.updated_at, o.is_private,
                 SUM(CASE WHEN oa.role = 'stl_part' THEN 1 ELSE 0 END) AS stl_count,
                 SUM(CASE WHEN oa.role = 'gcode' THEN 1 ELSE 0 END) AS gcode_count
          FROM objects o
@@ -194,6 +196,7 @@ pub async fn list_all(pool: &SqlitePool) -> sqlx::Result<Vec<ObjectSummary>> {
             stl_count: r.try_get::<Option<i64>, _>("stl_count").ok().flatten().unwrap_or(0),
             gcode_count: r.try_get::<Option<i64>, _>("gcode_count").ok().flatten().unwrap_or(0),
             updated_at: r.get("updated_at"),
+            is_private: r.get::<i64, _>("is_private") != 0,
         })
         .collect())
 }
@@ -513,6 +516,16 @@ pub async fn move_to(pool: &SqlitePool, id: ObjectId, folder_id: Option<FolderId
     sqlx::query("UPDATE objects SET folder_id = ?, updated_at = ? WHERE id = ?")
         .bind(folder_id.map(|x| x.0))
         .bind(now)
+        .bind(id.0)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_private(pool: &SqlitePool, id: ObjectId, is_private: bool) -> sqlx::Result<()> {
+    sqlx::query("UPDATE objects SET is_private = ?, updated_at = ? WHERE id = ?")
+        .bind(is_private as i64)
+        .bind(now_ts())
         .bind(id.0)
         .execute(pool)
         .await?;

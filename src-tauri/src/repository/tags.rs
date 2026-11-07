@@ -3,7 +3,7 @@ use sqlx::{Row, SqlitePool};
 use crate::db::now_ts;
 use crate::domain::{Tag, TagId};
 
-fn map_row(r: sqlx::sqlite::SqliteRow) -> Tag {
+pub(crate) fn map_row(r: sqlx::sqlite::SqliteRow) -> Tag {
     Tag {
         id: TagId(r.get::<i64, _>("id")),
         name: r.get("name"),
@@ -32,6 +32,43 @@ pub async fn create(pool: &SqlitePool, name: &str, color: Option<&str>) -> sqlx:
         .bind(id)
         .fetch_one(pool)
         .await?;
+    Ok(map_row(row))
+}
+
+pub async fn find_by_name(pool: &SqlitePool, name: &str) -> sqlx::Result<Option<Tag>> {
+    let row = sqlx::query("SELECT * FROM tags WHERE name = ?")
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(map_row))
+}
+
+/// Moves the tag to the id a fresh insert would get and sets its color. Name, created_at and
+/// every attachment are kept.
+pub async fn reissue(pool: &SqlitePool, id: TagId, color: Option<&str>) -> sqlx::Result<Tag> {
+    let mut tx = pool.begin().await?;
+    let old = map_row(sqlx::query("SELECT * FROM tags WHERE id = ?").bind(id.0).fetch_one(&mut *tx).await?);
+    let placeholder = format!("\u{1}reissue:{}", id.0);
+    let new_id = sqlx::query("INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)")
+        .bind(&placeholder)
+        .bind(color)
+        .bind(old.created_at)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
+    sqlx::query("UPDATE entity_tags SET tag_id = ? WHERE tag_id = ?")
+        .bind(new_id)
+        .bind(id.0)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM tags WHERE id = ?").bind(id.0).execute(&mut *tx).await?;
+    sqlx::query("UPDATE tags SET name = ? WHERE id = ?")
+        .bind(&old.name)
+        .bind(new_id)
+        .execute(&mut *tx)
+        .await?;
+    let row = sqlx::query("SELECT * FROM tags WHERE id = ?").bind(new_id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
     Ok(map_row(row))
 }
 

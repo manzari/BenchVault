@@ -44,6 +44,16 @@ pub async fn move_folder(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn set_folder_private(
+    state: State<'_, AppState>,
+    id: FolderId,
+    is_private: bool,
+) -> Result<Folder, AppError> {
+    Ok(service::folders::set_private(&state.db, id, is_private).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn delete_folder(state: State<'_, AppState>, id: FolderId) -> Result<(), AppError> {
     service::folders::delete(&state.db, &state.library, id).await?;
     Ok(())
