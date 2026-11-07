@@ -2,34 +2,25 @@
 
 Loose, unprioritized ideas. Not commitments — a place to park things before they get scoped.
 
-## MCP server for BenchVault
+## MCP server: follow-ups
 
-Expose BenchVault to Claude (and other MCP clients) so an assistant can help manage
-the library: query objects/assets/tags, add files, organize folders, kick off "open in"
-handoffs, etc.
+The embedded MCP server and the "Hide from AI" flag are implemented (see README and
+`docs/mcp-plan.md`). What's left:
 
-- The backend is already layered `commands → service → repository → db`, so an MCP
-  server should sit as a **new front-end on top of the `service/` layer** — reuse the
-  same service functions the Tauri commands call, don't duplicate business logic.
-- Likely shape: a separate binary in the `src-tauri` workspace (e.g. `bin/mcp_server`)
-  that opens the same SQLite pool + `Library`, speaking MCP over stdio (and/or HTTP/SSE
-  for a networked setup).
-
-Tools to investigate:
-- **`rmcp`** — the official Rust MCP SDK (`modelcontextprotocol/rust-sdk`). First choice
-  since the backend is already Rust; macro-based tool definitions, stdio + SSE transports,
-  tokio-native.
-- **`rust-mcp-sdk`** / **`mcp-sdk-rs`** — community alternatives if `rmcp` is too heavy
-  or missing a transport we need.
-- **TypeScript SDK** (`@modelcontextprotocol/sdk`) — fallback only if we'd rather run the
-  server in the frontend/node world; means re-exposing DB access outside Rust, so less
-  attractive.
-
-Open questions:
-- Transport: stdio (local, per-client spawn) vs HTTP/SSE (shared, always-on)?
-- Auth / scoping — read-only vs write tools; how much the assistant is allowed to mutate.
-- Concurrency with the running Tauri app writing the same SQLite DB (WAL helps, but define
-  the ownership story).
+- **stdio bridge** — a `benchvault mcp` subcommand, handled in `main.rs` before Tauri
+  starts, that proxies stdio to the running app's HTTP endpoint using the port and token
+  from the settings table. Needed for clients that only launch stdio servers, such as
+  Claude Desktop's local config. Should exit with a clear message when the app isn't
+  running. (Phase 4 of the plan.)
+- **Create a new document** — `write_doc` only replaces the content of an existing
+  markdown/text asset. A tool to add a new markdown note to an object is missing; today
+  the assistant has to write a file to disk and use `add_file_from_path`.
+- **Show what the AI changed** — an `AppEvent::AiActivity { tool, summary }` plus a toast,
+  so the user sees MCP edits as they happen. Today write tools only emit
+  `LibraryChanged`.
+- **At-rest protection for hidden items** — hiding only filters MCP output; the library
+  files and the database stay readable by any agent with filesystem access. Only
+  encryption would close that.
 
 ## "Open in" handoff for more programs
 

@@ -76,6 +76,7 @@ flowchart LR
 - **USB sync** — detect mounted drives and sync gcodes to them with a manifest, for printers fed by USB stick.
 - **Auto-ingest** — a background watcher picks up files dropped into the library directory and files them automatically.
 - **Full-text search** — SQLite FTS5 across the library.
+- **AI access (MCP)** — an optional local MCP server lets Claude Code (or another MCP client) browse, search and, if you allow it, organize the library. Folders and objects marked **Hide from AI** are left out. See [AI access (MCP)](#ai-access-mcp).
 
 ## Supported formats
 
@@ -97,6 +98,71 @@ Everything you import is stored as a plain file in the managed library. The tabl
 | Anything else (`.pdf`, `.zip`, …) |   ✅   |      —      |        —        |   —    |        —        |
 
 Models (STL/OBJ/STEP/3MF) share one **Models** section; STL and OBJ render directly in the in-app 3D viewer, while STEP and 3MF are stored and listed (3MF still gets its geometry and metadata parsed on import). OpenSCAD and CadQuery scripts share a **CAD Scripts** section (OpenSCAD sources also render to a previewable mesh, and their parameters/dependencies are listed). Markdown files render as formatted notes in a **Docs / Notes** section, and plain `.txt` files render verbatim there too. Images double as object cover art (snapshot the 3D viewer, set any imported image, or let a 3MF's embedded thumbnail fill in). STL parts are the only assets sent to OrcaSlicer.
+
+## AI access (MCP)
+
+BenchVault can run an [MCP](https://modelcontextprotocol.io) server inside the app, so an AI assistant such as Claude Code can look through your library and, if you allow it, organize it. The server is off until you turn it on.
+
+### Hide from AI
+
+Any folder or object can be marked **Hide from AI**. Hidden items never appear in anything the MCP server returns: listings, search results, tags, file contents. Asking for a hidden item by id gives the same "not found" error as an id that doesn't exist. The app itself is unchanged; you still see and edit everything.
+
+- **Folders**: click the robot icon on the folder's row in the library sidebar. A lock icon marks a hidden folder.
+- **Objects**: use the **Hide from AI** switch under **AI access** in the object's sidebar. Hidden objects get a lock next to their name and a "Hidden from AI" badge on their card.
+
+Hiding is inherited. A hidden folder hides every subfolder and object inside it; those show a dimmed lock. Files follow their objects: a file attached to a hidden object is hidden, even if it is also attached to a visible one. Tags used only on hidden items are not listed.
+
+Moving an object out of a hidden folder to a visible place asks for confirmation, because the object becomes visible. To keep it hidden, turn on its own **Hide from AI** switch before moving it; the switch stays usable while the object is hidden through its folder. Deleting a hidden folder keeps the subfolders and objects that drop to the root hidden.
+
+### Connecting Claude Code
+
+1. Open **Settings → AI access (MCP)** and turn on **Enable MCP server**. The first time, BenchVault creates an access token.
+2. Pick an access level (see below). The default is read-only.
+3. Copy the command from the card (it includes the token) and run it once in a terminal:
+
+   ```sh
+   claude mcp add --transport http benchvault http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <token>"
+   ```
+
+The server speaks Streamable HTTP at `http://127.0.0.1:<port>/mcp`, port 47821 unless you change it. It listens on `127.0.0.1` only, every request needs the bearer token, and requests that carry an `Origin` header (that is, from web pages) are refused. Other MCP clients that support Streamable HTTP with a custom header can use the same URL and header.
+
+Changing the port restarts the server. **Regenerate** replaces the token and the old one stops working at once. After either, update your client with the new URL or token. Changing the access level takes effect immediately, also for clients that are already connected. Turning the server off keeps the token. If the port is in use, the card shows "failed to start" with the error.
+
+### Read-only and read & write
+
+**Read-only** (the default) offers seven tools:
+
+| Tool | What it does |
+|---|---|
+| `list_folders` | Every visible folder, with its path and object count |
+| `list_objects` | Pages through objects; filter by folder, root only, or tag |
+| `get_object` | One object: notes, source URL, author, license, tags, and its files with gcode or mesh metadata |
+| `search` | Full-text search over object names and notes, folder names and file names; name matches come first, then alphabetical (not ranked by relevance) |
+| `list_tags` | Tags in use on visible items, with counts |
+| `read_asset_text` | Text from the start of a markdown, text, OpenSCAD, CadQuery or gcode file (64 KiB by default, at most 1 MiB) |
+| `get_asset_image` | An image file, up to 5 MiB |
+
+**Read & write** adds eleven:
+
+| Tool | What it does |
+|---|---|
+| `create_folder`, `rename_folder`, `move_folder` | Create, rename and move folders |
+| `create_object`, `update_object`, `move_object` | Create objects, change their name, notes, source URL, author or license, and move them |
+| `add_tag`, `remove_tag` | Tag or untag an object |
+| `write_doc` | Replace the whole text of an existing markdown or text file |
+| `add_file_from_path` | Copy a file from your computer into an object |
+| `import_from_url` | Import a Thingiverse thing, MyMiniFactory object or GitHub, GitLab or Codeberg repository as a new object (https links only) |
+
+There are no delete tools; nothing can be deleted through MCP. The write tools can still overwrite things: `update_object` replaces fields (an empty value clears one), `write_doc` replaces a document's content, and `remove_tag` untags. The assistant can't see or change the **Hide from AI** flag, can't touch hidden items, and anything it creates is visible to AI. Its changes show up in the open app right away.
+
+### Limitations
+
+- The server only runs while BenchVault is open. Clients that can only launch a local stdio server (such as Claude Desktop's local config) can't connect yet.
+- **Hide from AI** only controls what the MCP server returns. Library files are plain, unencrypted files, and the database next to them holds every name and note. Both live in BenchVault's data directory (`~/.local/share/dev.manzari.benchvault` on Linux). An assistant that can read your filesystem directly can still read hidden items. If yours can, deny it read access to that directory. In Claude Code that is a deny rule such as `Read(~/.local/share/dev.manzari.benchvault/**)` in `~/.claude/settings.json`. Such a rule covers Claude Code's file tools and the shell commands it recognizes, like `cat`, but not a script that opens files itself; for that, use Claude Code's sandbox.
+- With read & write access, `add_file_from_path` can copy any file your user account can read, given its absolute path, into the library, where the assistant can then read it. The file must have a supported extension (models, gcode, OpenSCAD, CadQuery, markdown/text, CAD, common images), be at most 100 MiB, and lie outside BenchVault's data directory.
+- With read & write access, `import_from_url` makes BenchVault download from the internet using the tokens and API keys saved in Settings. The credentials themselves are never returned to the assistant. It accepts only https links to Thingiverse, MyMiniFactory, GitHub, GitLab and Codeberg; other Git URLs (any `.git` link) can be imported from the app itself, not by the assistant.
+- If the assistant adds a tag whose name is used only on hidden items, BenchVault gives that tag a new id and the color the assistant asked for (or none), so it can't tell that hidden items use it. The hidden items keep the tag but lose its old color.
+
 ## Stack
 
 - **Tauri 2** — Rust backend + system webview
@@ -157,6 +223,7 @@ Produces `.deb` / `.rpm` / `.AppImage` on Linux. Windows/macOS targets build but
 The Rust backend follows a strict `commands → service → repository → db` layering; the frontend talks to it through generated typed bindings.
 
 - `src-tauri/src/commands/` — thin Tauri command handlers
+- `src-tauri/src/mcp/` — the embedded MCP server, a second front-end next to `commands/` that may only call `service::ai`, the layer that applies **Hide from AI**
 - `src-tauri/src/service/` — business logic (file ingestion, imports, USB sync, external tools)
 - `src-tauri/src/repository/` — all SQL, one module per table family
 - `src-tauri/src/parsers/` — pure gcode/STL parsers
