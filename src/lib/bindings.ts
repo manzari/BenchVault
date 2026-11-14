@@ -680,7 +680,11 @@ export type McpAccess = "read" | "write"
 /**
  * What the Settings UI shows: stored settings plus the server's runtime state.
  */
-export type McpStatus = { enabled: boolean; running: boolean; port: number; access: McpAccess; token: string | null; url: string; error: string | null }
+export type McpStatus = { enabled: boolean; running: boolean; port: number; access: McpAccess; token: string | null; url: string; 
+/**
+ * Executable a stdio MCP client should launch with the `mcp` argument, if known.
+ */
+stdio_command: string | null; error: string | null }
 /**
  * Computed geometry for a mesh-bearing asset (STL now; OBJ/3MF/SCAD-render later).
  * Distances are in the file's own units — millimeters for STL/OBJ, whatever

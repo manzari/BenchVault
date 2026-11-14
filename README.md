@@ -128,6 +128,22 @@ The server speaks Streamable HTTP at `http://127.0.0.1:<port>/mcp`, port 47821 u
 
 Changing the port restarts the server. **Regenerate** replaces the token and the old one stops working at once. After either, update your client with the new URL or token. Changing the access level takes effect immediately, also for clients that are already connected. Turning the server off keeps the token. If the port is in use, the card shows "failed to start" with the error.
 
+### Clients that start a local server (Claude Desktop)
+
+Some clients, such as Claude Desktop's local config, can only start an MCP server as a command and talk to it over stdin and stdout. For those, the BenchVault binary has an `mcp` subcommand that relays to the running app. **Settings → AI access (MCP)** shows the config with the path of the installed binary filled in:
+
+```json
+{
+  "mcpServers": {
+    "benchvault": { "command": "/usr/bin/benchvault", "args": ["mcp"] }
+  }
+}
+```
+
+`/usr/bin/benchvault` is where the `.deb` and `.rpm` install it; with the AppImage, use the AppImage's path. Claude Code can use it too: `claude mcp add benchvault -- benchvault mcp`.
+
+`benchvault mcp` reads the port and token from BenchVault's settings, so the client config holds no token. It opens no window and never touches the library itself: BenchVault must be open with the MCP server enabled, or it exits at once and says why (Claude Desktop shows this in its MCP log). It also exits when BenchVault closes, the server is turned off, the port changes or the token is regenerated; restart the client, or reconnect the server in it, once BenchVault is running again. The access level and **Hide from AI** apply exactly as over HTTP.
+
 ### Read-only and read & write
 
 **Read-only** (the default) offers seven tools:
@@ -157,7 +173,7 @@ There are no delete tools; nothing can be deleted through MCP. The write tools c
 
 ### Limitations
 
-- The server only runs while BenchVault is open. Clients that can only launch a local stdio server (such as Claude Desktop's local config) can't connect yet.
+- The server only runs while BenchVault is open; `benchvault mcp` relays to it and doesn't start the app.
 - **Hide from AI** only controls what the MCP server returns. Library files are plain, unencrypted files, and the database next to them holds every name and note. Both live in BenchVault's data directory (`~/.local/share/dev.manzari.benchvault` on Linux). An assistant that can read your filesystem directly can still read hidden items. If yours can, deny it read access to that directory. In Claude Code that is a deny rule such as `Read(~/.local/share/dev.manzari.benchvault/**)` in `~/.claude/settings.json`. Such a rule covers Claude Code's file tools and the shell commands it recognizes, like `cat`, but not a script that opens files itself; for that, use Claude Code's sandbox.
 - With read & write access, `add_file_from_path` can copy any file your user account can read, given its absolute path, into the library, where the assistant can then read it. The file must have a supported extension (models, gcode, OpenSCAD, CadQuery, markdown/text, CAD, common images), be at most 100 MiB, and lie outside BenchVault's data directory.
 - With read & write access, `import_from_url` makes BenchVault download from the internet using the tokens and API keys saved in Settings. The credentials themselves are never returned to the assistant. It accepts only https links to Thingiverse, MyMiniFactory, GitHub, GitLab and Codeberg; other Git URLs (any `.git` link) can be imported from the app itself, not by the assistant.

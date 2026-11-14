@@ -45,6 +45,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 tokio-util = "0.7"
 base64 = "0.22"
 getrandom = "0.4"
+dirs = "6"
 
 [features]
 default = ["custom-protocol"]

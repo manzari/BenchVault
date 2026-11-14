@@ -5,6 +5,7 @@ pub mod events;
 pub mod jobs;
 pub mod library;
 pub mod mcp;
+pub mod mcp_bridge;
 pub mod parsers;
 pub mod repository;
 pub mod service;
@@ -148,7 +149,7 @@ pub fn run() {
                 let library = Arc::new(library::Library::new(app_data.clone()));
                 library.ensure_dirs().expect("library dirs");
 
-                let db_path = app_data.join("benchvault.db");
+                let db_path = app_data.join(db::DB_FILE);
                 let pool = db::init_pool(&db_path).await.expect("init db");
                 db::run_migrations(&pool).await.expect("run migrations");
 

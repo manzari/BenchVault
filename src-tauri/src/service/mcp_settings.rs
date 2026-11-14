@@ -45,6 +45,8 @@ pub struct McpStatus {
     pub access: McpAccess,
     pub token: Option<String>,
     pub url: String,
+    /// Executable a stdio MCP client should launch with the `mcp` argument, if known.
+    pub stdio_command: Option<String>,
     pub error: Option<String>,
 }
 
@@ -57,6 +59,7 @@ impl McpStatus {
             access: s.access,
             token: s.token.clone(),
             url: endpoint_url(s.port),
+            stdio_command: stdio_command(),
             error,
         }
     }
@@ -64,6 +67,15 @@ impl McpStatus {
 
 pub fn endpoint_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
+}
+
+/// The AppImage itself rather than its temporary mount; an upgraded binary's " (deleted)" is dropped.
+fn stdio_command() -> Option<String> {
+    let exe = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())?;
+    let exe = exe.to_str()?;
+    Some(exe.strip_suffix(" (deleted)").unwrap_or(exe).to_string())
 }
 
 pub async fn load(pool: &SqlitePool) -> ServiceResult<McpSettings> {

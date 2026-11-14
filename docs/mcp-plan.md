@@ -1,7 +1,7 @@
 # MCP server + private flag — implementation plan
 
-Status: phases 1–3 (private flag, read-only server, write tools) implemented; phase 4
-(stdio bridge) and the optional `AiActivity` follow-up not implemented. Where the code
+Status: phases 1–4 (private flag, read-only server, write tools, stdio bridge)
+implemented; the optional `AiActivity` follow-up is not. Where the code
 differs from this plan, see section 9; the code is authoritative. Written 2026-11-06.
 
 Goal: let Claude (or any MCP client) work with the BenchVault library while the
@@ -412,7 +412,9 @@ Phase 3:
   write handler also checks `ensure_writable()`.
 - The optional `AppEvent::AiActivity` follow-up is not implemented.
 
-Phase 4 is not implemented.
+Phase 4 is implemented as `src/mcp_bridge.rs`, a raw JSON-RPC relay over reqwest (rmcp's
+HTTP client would pull in a second reqwest). It does not reconnect: it exits when the app
+closes, the port changes, the token is regenerated or the session ends.
 
 Changes after security review:
 

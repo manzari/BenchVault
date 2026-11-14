@@ -39,6 +39,17 @@ function claudeCommand(url: string, token: string) {
   return `claude mcp add --transport http benchvault ${url} --header "Authorization: Bearer ${token}"`;
 }
 
+function stdioConfig(command: string) {
+  return `{
+  "mcpServers": {
+    "benchvault": {
+      "command": ${JSON.stringify(command)},
+      "args": ["mcp"]
+    }
+  }
+}`;
+}
+
 function CopyAction({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -300,6 +311,26 @@ export function McpAccessCard() {
                 </Group>
               </>
             )}
+          </Stack>
+        )}
+
+        {status?.stdio_command && (
+          <Stack gap="xs">
+            <Text size="sm" fw={500}>
+              Connect Claude Desktop
+            </Text>
+            <Text size="sm" c="dimmed">
+              For clients that start a local server, such as Claude Desktop, add this to the
+              client&rsquo;s MCP config (<Code>claude_desktop_config.json</Code> for Claude Desktop).
+              It holds no token; the command reads it from BenchVault&rsquo;s settings. BenchVault
+              must be open with the server enabled.
+            </Text>
+            <Group gap="xs" align="flex-start" wrap="nowrap">
+              <Code block style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+                {stdioConfig(status.stdio_command)}
+              </Code>
+              <CopyAction value={stdioConfig(status.stdio_command)} label="Copy config" />
+            </Group>
           </Stack>
         )}
 

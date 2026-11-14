@@ -7,11 +7,6 @@ Loose, unprioritized ideas. Not commitments — a place to park things before th
 The embedded MCP server and the "Hide from AI" flag are implemented (see README and
 `docs/mcp-plan.md`). What's left:
 
-- **stdio bridge** — a `benchvault mcp` subcommand, handled in `main.rs` before Tauri
-  starts, that proxies stdio to the running app's HTTP endpoint using the port and token
-  from the settings table. Needed for clients that only launch stdio servers, such as
-  Claude Desktop's local config. Should exit with a clear message when the app isn't
-  running. (Phase 4 of the plan.)
 - **Create a new document** — `write_doc` only replaces the content of an existing
   markdown/text asset. A tool to add a new markdown note to an object is missing; today
   the assistant has to write a file to disk and use `add_file_from_path`.
