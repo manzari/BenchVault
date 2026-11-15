@@ -8,7 +8,7 @@ use notify_debouncer_full::{new_debouncer, DebouncedEvent};
 use sqlx::{Row, SqlitePool};
 use tauri::AppHandle;
 
-use crate::domain::{AssetKind, GcodeMetadata, ObjectAssetRole, ObjectId};
+use crate::domain::{Asset, AssetKind, GcodeMetadata, ObjectAssetRole, ObjectId};
 use crate::events::{self, AppEvent};
 use crate::jobs::autosync::AutoSync;
 use crate::library::{self, Library};
@@ -16,6 +16,7 @@ use crate::parsers;
 use crate::repository;
 use crate::service;
 use crate::service::paths::IngestMode;
+use crate::service::relocate::{self, Sweep};
 use crate::service::ServiceResult;
 
 const DEBOUNCE: Duration = Duration::from_millis(750);
@@ -130,6 +131,11 @@ async fn dispatch_event(
 /// Classification, path→object resolution and the relpath/sha dedupe otherwise
 /// match a live event; already-tracked files are skipped (by relative path)
 /// before they're hashed, so re-running over a mostly-tracked library is cheap.
+///
+/// It also follows what was moved or removed on disk meanwhile: an untracked file
+/// whose content matches a tracked file that is gone from its path is that file,
+/// moved (its object or folder row is carried along when the whole directory
+/// moved); tracked files found nowhere are dropped. The count includes those.
 pub async fn reconcile(pool: &SqlitePool, library: &Library) -> ServiceResult<usize> {
     let root = library.root();
     // The thumbnails cache and the `_orphans` parking lot (migrate_layout) aren't
@@ -138,21 +144,75 @@ pub async fn reconcile(pool: &SqlitePool, library: &Library) -> ServiceResult<us
     let mut files = Vec::new();
     collect_files(root, &skip, &mut files);
 
+    let mut sweep = Sweep::default();
     let mut ingested = 0usize;
-    for abs in files {
-        // Mirror mode: an asset-bearing directory that isn't a known object becomes
-        // one (ancestors become folders), so new object dirs dropped on disk show up
-        // — not just files landing in objects we already track.
-        match ingest_new_file(pool, library, &abs, IngestMode::AutoCreateMirror).await {
-            Ok(true) => ingested += 1,
-            Ok(false) => {}
-            Err(e) => eprintln!("[watcher] reconcile error for {}: {e}", abs.display()),
+    // Moved files first, so a moved directory takes its row along before any new file in
+    // it could spawn a second object for the same directory.
+    for pass in [Pass::MovesOnly, Pass::All] {
+        for abs in &files {
+            // Mirror mode: an asset-bearing directory that isn't a known object becomes
+            // one (ancestors become folders), so new object dirs dropped on disk show up
+            // — not just files landing in objects we already track.
+            match ingest_new_file(pool, library, abs, IngestMode::AutoCreateMirror, &mut sweep, pass).await {
+                Ok(true) => ingested += 1,
+                Ok(false) => {}
+                Err(e) => eprintln!("[watcher] reconcile error for {}: {e}", abs.display()),
+            }
         }
     }
-    if ingested > 0 {
-        eprintln!("[watcher] reconcile ingested {ingested} untracked file(s)");
+    // Only now is a still-missing file really gone rather than moved.
+    let pruned = prune_missing(pool, library, &mut sweep).await?;
+    let folded = relocate::fold_drained(pool, library, sweep).await?;
+    if ingested + pruned + folded > 0 {
+        eprintln!(
+            "[watcher] reconcile: {ingested} file(s) ingested or relocated, {pruned} vanished, {folded} object(s) merged"
+        );
     }
-    Ok(ingested)
+    Ok(ingested + pruned + folded)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    /// Only re-home tracked files that moved; leave new files alone.
+    MovesOnly,
+    All,
+}
+
+/// Drop asset rows whose file no longer exists, as a live delete event would have.
+async fn prune_missing(pool: &SqlitePool, library: &Library, sweep: &mut Sweep) -> ServiceResult<usize> {
+    if !library.root().is_dir() {
+        return Ok(0);
+    }
+    let mut pruned = 0usize;
+    for (id, rel) in repository::assets::list_active_paths(pool).await? {
+        if rel.is_empty() || library.absolute(Path::new(&rel)).exists() {
+            continue;
+        }
+        let asset = repository::assets::get(pool, id).await?;
+        let owner = repository::objects::object_id_for_asset(pool, id).await?;
+        // An identical file tracked elsewhere tells us where this object's content went.
+        let mut dest = None;
+        if let Some(sha) = asset.sha256.as_deref() {
+            for twin in repository::assets::list_by_sha256(pool, sha).await? {
+                if twin.id != id && is_present(library, &twin) {
+                    dest = repository::objects::object_id_for_asset(pool, twin.id).await?;
+                    break;
+                }
+            }
+        }
+        service::files::purge_asset_rows(pool, id).await?;
+        if let Some(o) = owner {
+            repository::objects::touch(pool, o).await?;
+        }
+        sweep.note(owner, dest);
+        eprintln!("[watcher] dropped vanished file {rel}");
+        pruned += 1;
+    }
+    Ok(pruned)
+}
+
+fn is_present(library: &Library, asset: &Asset) -> bool {
+    !asset.relative_path.is_empty() && library.absolute(Path::new(&asset.relative_path)).is_file()
 }
 
 /// Depth-first collect of regular files under `root`, skipping any directory in
@@ -195,7 +255,18 @@ fn collect_files(root: &Path, skip_dirs: &[PathBuf], out: &mut Vec<PathBuf>) {
 /// Live watcher entrypoint for a created/renamed-in path. Uses the conservative
 /// marker mode so transient activity from other tools doesn't spawn objects.
 async fn on_create(pool: &SqlitePool, library: &Library, abs: &Path) -> ServiceResult<bool> {
-    ingest_new_file(pool, library, abs, IngestMode::AutoCreateMarked).await
+    let mut sweep = Sweep::default();
+    if !abs.is_dir() {
+        return ingest_new_file(pool, library, abs, IngestMode::AutoCreateMarked, &mut sweep, Pass::All).await;
+    }
+    // A whole directory appeared (moved or copied in): its files raise no events of their own.
+    let mut files = Vec::new();
+    collect_files(abs, &[], &mut files);
+    let mut changed = false;
+    for f in files {
+        changed |= ingest_new_file(pool, library, &f, IngestMode::AutoCreateMarked, &mut sweep, Pass::All).await?;
+    }
+    Ok(changed)
 }
 
 /// Ingest a single on-disk file as a new asset under its owning object, creating the
@@ -206,6 +277,8 @@ async fn ingest_new_file(
     library: &Library,
     abs: &Path,
     mode: IngestMode,
+    sweep: &mut Sweep,
+    pass: Pass,
 ) -> ServiceResult<bool> {
     if !abs.is_file() {
         return Ok(false);
@@ -229,27 +302,41 @@ async fn ingest_new_file(
         }
     }
 
-    let target = match service::paths::resolve_for_ingest(pool, library, abs, mode).await? {
-        Some(t) => t,
-        None => return Ok(false),
+    let rel = match abs.strip_prefix(library.root()) {
+        Ok(r) => r.to_string_lossy().into_owned(),
+        Err(_) => return Ok(false),
     };
-
-    if repository::assets::find_by_relative_path(pool, &target.rel_path)
-        .await?
-        .is_some()
-    {
+    if repository::assets::find_by_relative_path(pool, &rel).await?.is_some() {
         return Ok(false);
     }
 
     if let Ok(sha) = service::files::sha256_file(abs) {
-        if let Some(existing) = repository::assets::find_by_sha256(pool, &sha).await? {
+        let twins = repository::assets::list_by_sha256(pool, &sha).await?;
+        if let Some(existing) = twins.iter().find(|a| is_present(library, a)) {
             eprintln!(
                 "[watcher] sha256 dedupe: skipping {} (already tracked at {})",
-                target.rel_path, existing.relative_path
+                rel, existing.relative_path
             );
             return Ok(false);
         }
+        // Every tracked copy is gone from its path, so this is that file, moved.
+        let name = abs.file_name().map(|n| n.to_string_lossy().into_owned());
+        let moved = twins
+            .iter()
+            .filter(|a| !a.relative_path.is_empty())
+            .max_by_key(|a| Path::new(&a.relative_path).file_name().map(|n| n.to_string_lossy().into_owned()) == name);
+        if let Some(asset) = moved {
+            return adopt_moved(pool, library, asset, abs, sweep).await;
+        }
     }
+    if pass == Pass::MovesOnly {
+        return Ok(false);
+    }
+
+    let target = match service::paths::resolve_for_ingest(pool, library, abs, mode).await? {
+        Some(t) => t,
+        None => return Ok(false),
+    };
 
     match kind {
         AssetKind::Gcode => {
@@ -329,7 +416,7 @@ async fn on_modify(pool: &SqlitePool, library: &Library, abs: &Path) -> ServiceR
     Ok(true)
 }
 
-async fn on_rename(
+pub async fn on_rename(
     pool: &SqlitePool,
     library: &Library,
     from: &Path,
@@ -344,21 +431,117 @@ async fn on_rename(
         Err(_) => return Ok(false),
     };
 
+    if to.is_dir() {
+        return on_dir_rename(pool, library, from, to, &rel_from).await;
+    }
+
     let asset = match repository::assets::find_by_relative_path(pool, &rel_from).await? {
         Some(a) => a,
         None => return on_create(pool, library, to).await,
     };
 
-    let target = match service::paths::resolve_for_ingest(pool, library, to, IngestMode::AutoCreateMarked).await? {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "[watcher] rename target unresolvable, deleting tracked asset: {}",
-                rel_to
-            );
-            service::files::purge_asset_rows(pool, asset.id).await?;
+    if move_tracked_file(pool, library, &asset, to, IngestMode::AutoCreateMarked).await?.is_none() {
+        eprintln!(
+            "[watcher] rename target unresolvable, deleting tracked asset: {}",
+            rel_to
+        );
+        service::files::purge_asset_rows(pool, asset.id).await?;
+        return Ok(true);
+    }
+
+    if let Some(parent) = from.parent() {
+        library::prune_empty_ancestors(parent, library.root());
+    }
+
+    eprintln!("[watcher] renamed {} → {}", rel_from, rel_to);
+    Ok(true)
+}
+
+/// A directory was renamed or moved inside the library. inotify reports that as one event
+/// for the directory and none for the files below it.
+async fn on_dir_rename(
+    pool: &SqlitePool,
+    library: &Library,
+    from: &Path,
+    to: &Path,
+    rel_from: &str,
+) -> ServiceResult<bool> {
+    if let (Some(old), Some(new)) = (
+        service::paths::rel_segments(library, from),
+        service::paths::rel_segments(library, to),
+    ) {
+        if relocate::move_dir_row(pool, &old, &new).await? {
             return Ok(true);
         }
+    }
+
+    // Not a row of its own (a subdirectory of an object, or it landed inside a known
+    // object): follow the files one by one.
+    let mut files = Vec::new();
+    collect_files(to, &[], &mut files);
+    let mut sweep = Sweep::default();
+    let mut changed = false;
+    for f in files {
+        let Ok(suffix) = f.strip_prefix(to) else { continue };
+        let old_rel = Path::new(rel_from).join(suffix).to_string_lossy().into_owned();
+        match repository::assets::find_by_relative_path(pool, &old_rel).await? {
+            Some(asset) => {
+                changed |= move_tracked_file(pool, library, &asset, &f, IngestMode::AutoCreateMirror)
+                    .await?
+                    .is_some();
+            }
+            None => {
+                changed |=
+                    ingest_new_file(pool, library, &f, IngestMode::AutoCreateMarked, &mut sweep, Pass::All).await?;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// A tracked file whose path is gone was found at `abs`. Prefer carrying its whole object or
+/// folder along (a moved directory); otherwise re-point just this asset.
+async fn adopt_moved(
+    pool: &SqlitePool,
+    library: &Library,
+    asset: &Asset,
+    abs: &Path,
+    sweep: &mut Sweep,
+) -> ServiceResult<bool> {
+    let Some(new_segs) = service::paths::rel_segments(library, abs) else {
+        return Ok(false);
+    };
+    let owner = repository::objects::object_id_for_asset(pool, asset.id).await?;
+    if let Some(object) = owner {
+        if relocate::follow_moved_dir(pool, library, object, &asset.relative_path, &new_segs).await? {
+            return Ok(true);
+        }
+    }
+    match move_tracked_file(pool, library, asset, abs, IngestMode::AutoCreateMirror).await? {
+        Some(new_owner) => {
+            sweep.note(owner, Some(new_owner));
+            eprintln!(
+                "[watcher] relocated {} → {}",
+                asset.relative_path,
+                service::paths::segments_to_rel(&new_segs)
+            );
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// Re-point a tracked asset at `to`, moving it to the object that owns that path.
+/// Returns that object, or `None` when the path has no owner under `mode`.
+async fn move_tracked_file(
+    pool: &SqlitePool,
+    library: &Library,
+    asset: &Asset,
+    to: &Path,
+    mode: IngestMode,
+) -> ServiceResult<Option<ObjectId>> {
+    let Some(target) = service::paths::resolve_for_ingest(pool, library, to, mode).await? else {
+        return Ok(None);
     };
 
     let bytes = std::fs::metadata(to).map(|m| m.len() as i64).ok();
@@ -391,13 +574,7 @@ async fn on_rename(
     } else {
         repository::objects::touch(pool, target.object_id).await?;
     }
-
-    if let Some(parent) = from.parent() {
-        library::prune_empty_ancestors(parent, library.root());
-    }
-
-    eprintln!("[watcher] renamed {} → {}", rel_from, rel_to);
-    Ok(true)
+    Ok(Some(target.object_id))
 }
 
 async fn on_delete(pool: &SqlitePool, library: &Library, abs: &Path) -> ServiceResult<bool> {

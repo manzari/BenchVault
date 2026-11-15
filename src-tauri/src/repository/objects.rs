@@ -542,3 +542,49 @@ pub async fn soft_delete(pool: &SqlitePool, id: ObjectId) -> sqlx::Result<()> {
         .await?;
     Ok(())
 }
+
+/// Fold `from`'s user data into `into`: fills empty text fields, copies tags and links.
+pub async fn absorb(pool: &SqlitePool, from: ObjectId, into: ObjectId) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE objects SET
+           notes = COALESCE(NULLIF(notes, ''), (SELECT notes FROM objects WHERE id = ?1)),
+           source_url = COALESCE(NULLIF(source_url, ''), (SELECT source_url FROM objects WHERE id = ?1)),
+           author = COALESCE(NULLIF(author, ''), (SELECT author FROM objects WHERE id = ?1)),
+           license = COALESCE(NULLIF(license, ''), (SELECT license FROM objects WHERE id = ?1)),
+           updated_at = ?3
+         WHERE id = ?2",
+    )
+    .bind(from.0)
+    .bind(into.0)
+    .bind(now_ts())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO entity_tags (entity_kind, entity_id, tag_id)
+         SELECT 'object', ?2, tag_id FROM entity_tags
+         WHERE entity_kind = 'object' AND entity_id = ?1",
+    )
+    .bind(from.0)
+    .bind(into.0)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE OR IGNORE entity_links SET from_id = ?2
+         WHERE from_kind = 'object' AND from_id = ?1",
+    )
+    .bind(from.0)
+    .bind(into.0)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE OR IGNORE entity_links SET to_id = ?2
+         WHERE to_kind = 'object' AND to_id = ?1",
+    )
+    .bind(from.0)
+    .bind(into.0)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}

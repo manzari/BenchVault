@@ -248,3 +248,21 @@ pub async fn set_relative_path(
         .await?;
     Ok(())
 }
+
+pub async fn list_by_sha256(pool: &SqlitePool, sha256: &str) -> sqlx::Result<Vec<Asset>> {
+    let rows = sqlx::query("SELECT * FROM assets WHERE sha256 = ? AND deleted_at IS NULL")
+        .bind(sha256)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().map(map_row).collect())
+}
+
+pub async fn list_active_paths(pool: &SqlitePool) -> sqlx::Result<Vec<(AssetId, String)>> {
+    let rows = sqlx::query("SELECT id, relative_path FROM assets WHERE deleted_at IS NULL")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (AssetId(r.get::<i64, _>("id")), r.get::<String, _>("relative_path")))
+        .collect())
+}

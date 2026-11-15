@@ -10,6 +10,7 @@ pub mod objects;
 pub mod openscad;
 pub mod orca;
 pub mod paths;
+pub mod relocate;
 pub mod settings;
 pub mod usb;
 

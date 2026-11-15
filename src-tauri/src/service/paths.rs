@@ -167,10 +167,56 @@ async fn create_object(
     Ok(created.id)
 }
 
-fn strip_marker(dir_name: &str) -> &str {
+pub(crate) fn strip_marker(dir_name: &str) -> &str {
     dir_name
         .strip_suffix(OBJECT_DIR_MARKER)
         .map(|s| s.trim_end_matches('.').trim_end())
         .filter(|s| !s.is_empty())
         .unwrap_or(dir_name)
+}
+
+/// What the DB knows about a library-relative directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirOwner {
+    Folder(FolderId),
+    Object(ObjectId),
+    InsideObject(ObjectId),
+    Unknown,
+}
+
+pub async fn locate_dir(pool: &SqlitePool, segs: &[String]) -> ServiceResult<DirOwner> {
+    let mut current: Option<FolderId> = None;
+    for (i, seg) in segs.iter().enumerate() {
+        if let Some(f) = repository::folders::find_by_parent_and_dir(pool, current, seg).await? {
+            current = Some(f.id);
+            continue;
+        }
+        if let Some(o) = repository::objects::find_by_folder_and_dir(pool, current, seg).await? {
+            return Ok(if i + 1 == segs.len() {
+                DirOwner::Object(o.id)
+            } else {
+                DirOwner::InsideObject(o.id)
+            });
+        }
+        return Ok(DirOwner::Unknown);
+    }
+    Ok(current.map(DirOwner::Folder).unwrap_or(DirOwner::Unknown))
+}
+
+/// Library-relative path segments of `abs`, or `None` if it isn't a plain path under the root.
+pub fn rel_segments(library: &Library, abs: &Path) -> Option<Vec<String>> {
+    let rel = abs.strip_prefix(library.root()).ok()?;
+    let mut out = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(s) => out.push(s.to_str()?.to_string()),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+pub fn segments_to_rel(segs: &[String]) -> String {
+    segs.iter().collect::<std::path::PathBuf>().to_string_lossy().into_owned()
 }
