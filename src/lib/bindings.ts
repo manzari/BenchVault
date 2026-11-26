@@ -726,12 +726,13 @@ main_project_asset_id: AssetId | null }
 export type ObjectId = number
 export type ObjectSummary = { id: ObjectId; folder_id: FolderId | null; name: string; cover_asset_id: AssetId | null; stl_count: number; gcode_count: number; updated_at: number; is_private: boolean }
 /**
- * The configured default printer/filament preset file paths (if any).
+ * The configured default printer/filament presets (if any), as `OrcaPreset::path` ids.
  */
 export type OrcaDefaults = { machine_path: string | null; filament_path: string | null }
 /**
- * A selectable OrcaSlicer preset discovered on disk. `path` is the JSON file we
- * hand to the CLI; `name`/`vendor` are for display.
+ * A selectable OrcaSlicer preset discovered on disk. `path` identifies it: a
+ * preset JSON, or `<Vendor>.opc#<name>` for one inside an Orca 2.5+ vendor
+ * cache. `name`/`vendor` are for display.
  */
 export type OrcaPreset = { name: string; vendor: string; path: string }
 /**

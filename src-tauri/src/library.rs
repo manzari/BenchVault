@@ -33,6 +33,7 @@ pub struct Library {
     /// Derived caches kept *outside* `root` so the filesystem watcher never sees
     /// them (e.g. OpenSCAD preview meshes). Lives at `<app_data>/cache/scad_previews`.
     scad_cache: PathBuf,
+    orca_scratch: PathBuf,
     ignore: IgnoreSet,
 }
 
@@ -41,6 +42,7 @@ impl Library {
         Self {
             root: app_data_dir.join("library"),
             scad_cache: app_data_dir.join("cache/scad_previews"),
+            orca_scratch: app_data_dir.join("cache/orca"),
             ignore: IgnoreSet::default(),
         }
     }
@@ -49,6 +51,9 @@ impl Library {
 
     /// Directory holding cached OpenSCAD render output (`<asset_id>.stl` + `.json`).
     pub fn scad_cache_dir(&self) -> &Path { &self.scad_cache }
+
+    /// Scratch space for staging headless OrcaSlicer runs (`<app_data>/cache/orca`).
+    pub fn orca_scratch_dir(&self) -> &Path { &self.orca_scratch }
 
     pub fn ignore_set(&self) -> &IgnoreSet { &self.ignore }
 

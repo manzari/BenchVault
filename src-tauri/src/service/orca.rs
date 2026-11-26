@@ -18,6 +18,7 @@ use sqlx::{Row, SqlitePool};
 
 use crate::domain::{AssetId, ObjectId};
 use crate::library::{self, Library};
+use crate::parsers::orca_cache::{self, CachedPreset, VendorCache};
 use crate::repository;
 
 use super::objects as svc_objects;
@@ -34,8 +35,9 @@ const MESH_EXTENSIONS: [&str; 2] = [".stl", ".obj"];
 /// falling back to opening the raw mesh files in the GUI.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// A selectable OrcaSlicer preset discovered on disk. `path` is the JSON file we
-/// hand to the CLI; `name`/`vendor` are for display.
+/// A selectable OrcaSlicer preset discovered on disk. `path` identifies it: a
+/// preset JSON, or `<Vendor>.opc#<name>` for one inside an Orca 2.5+ vendor
+/// cache. `name`/`vendor` are for display.
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct OrcaPreset {
     pub name: String,
@@ -50,7 +52,7 @@ pub struct OrcaPresets {
     pub filaments: Vec<OrcaPreset>,
 }
 
-/// The configured default printer/filament preset file paths (if any).
+/// The configured default printer/filament presets (if any), as `OrcaPreset::path` ids.
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct OrcaDefaults {
     pub machine_path: Option<String>,
@@ -92,11 +94,13 @@ pub async fn set_configured_path(pool: &SqlitePool, value: Option<&str>) -> Serv
 
 // --- default printer / filament presets ------------------------------------
 
-/// The configured default printer/filament preset paths.
+/// The configured default printer/filament presets.
 pub async fn get_defaults(pool: &SqlitePool) -> ServiceResult<OrcaDefaults> {
+    let machine = nonempty(repository::settings::get(pool, ORCA_MACHINE_KEY).await?);
+    let filament = nonempty(repository::settings::get(pool, ORCA_FILAMENT_KEY).await?);
     Ok(OrcaDefaults {
-        machine_path: nonempty(repository::settings::get(pool, ORCA_MACHINE_KEY).await?),
-        filament_path: nonempty(repository::settings::get(pool, ORCA_FILAMENT_KEY).await?),
+        machine_path: machine.map(|id| follow_into_cache(id, PresetKind::Machine)),
+        filament_path: filament.map(|id| follow_into_cache(id, PresetKind::Filament)),
     })
 }
 
@@ -121,6 +125,7 @@ pub fn list_presets() -> OrcaPresets {
             collect_presets(&cfg.join(base), "machine", &mut machines);
             collect_presets(&cfg.join(base), "filament", &mut filaments);
         }
+        collect_cached_presets(&cfg.join("system"), &mut machines, &mut filaments);
     }
     finalize_presets(&mut machines);
     finalize_presets(&mut filaments);
@@ -128,7 +133,7 @@ pub fn list_presets() -> OrcaPresets {
 }
 
 /// Locate OrcaSlicer's config root (`…/OrcaSlicer`), checking the XDG location,
-/// the default `~/.config`, and the Flatpak sandbox path.
+/// the default `~/.config`, and the Flatpak sandbox paths.
 fn orca_config_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
@@ -136,10 +141,107 @@ fn orca_config_dir() -> Option<PathBuf> {
     }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         candidates.push(home.join(".config/OrcaSlicer"));
-        candidates
-            .push(home.join(".var/app/io.github.softfever.OrcaSlicer/config/OrcaSlicer"));
+        for app in ["com.orcaslicer.OrcaSlicer", "io.github.softfever.OrcaSlicer"] {
+            candidates.push(home.join(".var/app").join(app).join("config/OrcaSlicer"));
+        }
     }
     candidates.into_iter().find(|p| p.is_dir())
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PresetKind {
+    Machine,
+    Filament,
+    Process,
+}
+
+impl PresetKind {
+    /// Orca's word for the kind: its preset directory and JSON `type`.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Machine => "machine",
+            Self::Filament => "filament",
+            Self::Process => "process",
+        }
+    }
+
+    fn of(self, cache: &VendorCache) -> &[CachedPreset] {
+        match self {
+            Self::Machine => &cache.machines,
+            Self::Filament => &cache.filaments,
+            Self::Process => &cache.processes,
+        }
+    }
+}
+
+/// A preset inside a vendor cache is identified as `<…/Vendor.opc>#<name>`.
+const CACHE_REF_MARK: &str = ".opc#";
+
+fn cache_ref(cache: &Path, name: &str) -> String {
+    format!("{}#{name}", cache.to_string_lossy())
+}
+
+fn split_cache_ref(id: &str) -> Option<(&Path, &str)> {
+    let hash = id.find(CACHE_REF_MARK)? + CACHE_REF_MARK.len() - 1;
+    Some((Path::new(&id[..hash]), &id[hash + 1..]))
+}
+
+fn has_cached_preset(cache: &Path, kind: PresetKind, name: &str) -> bool {
+    orca_cache::parse_path(cache)
+        .is_ok_and(|c| kind.of(&c).iter().any(|p| p.instantiable && p.name == name))
+}
+
+/// Orca 2.5+ installs each vendor's system presets as one `<Vendor>.opc` cache.
+fn collect_cached_presets(
+    system: &Path,
+    machines: &mut Vec<OrcaPreset>,
+    filaments: &mut Vec<OrcaPreset>,
+) {
+    let Ok(entries) = std::fs::read_dir(system) else { return };
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.extension().and_then(|e| e.to_str()) != Some("opc") {
+            continue;
+        }
+        // A vendor that still has its JSON tree is listed from there.
+        if path.with_extension("json").is_file() {
+            continue;
+        }
+        let cache = match orca_cache::parse_path(&path) {
+            Ok(cache) => cache,
+            Err(e) => {
+                eprintln!("[orca] skipping preset cache {}: {e}", path.display());
+                continue;
+            }
+        };
+        let kinds = [(PresetKind::Machine, &mut *machines), (PresetKind::Filament, &mut *filaments)];
+        for (kind, out) in kinds {
+            for preset in kind.of(&cache).iter().filter(|p| p.instantiable) {
+                out.push(OrcaPreset {
+                    name: preset.name.clone(),
+                    vendor: cache.vendor.clone(),
+                    path: cache_ref(&path, &preset.name),
+                });
+            }
+        }
+    }
+}
+
+/// A saved `system/<Vendor>/<kind>/<name>.json` that an Orca upgrade folded into
+/// `system/<Vendor>.opc` keeps selecting the same preset.
+fn follow_into_cache(id: String, kind: PresetKind) -> String {
+    let path = Path::new(&id);
+    if split_cache_ref(&id).is_some() || path.exists() {
+        return id;
+    }
+    let moved = (|| {
+        let name = path.file_stem()?.to_str()?;
+        let vendor_dir = path.parent()?.parent()?;
+        let mut cache_name = vendor_dir.file_name()?.to_os_string();
+        cache_name.push(".opc");
+        let cache = vendor_dir.with_file_name(cache_name);
+        has_cached_preset(&cache, kind, name).then(|| cache_ref(&cache, name))
+    })();
+    moved.unwrap_or(id)
 }
 
 /// Presets live at `<root>/<vendor-or-user>/<kind>/<name>.json`.
@@ -302,10 +404,9 @@ pub async fn new_project(
         let spec = spec.clone();
         let meshes = meshes.clone();
         let target = target.clone();
-        let machine = defaults.machine_path.map(PathBuf::from);
-        let filament = defaults.filament_path.map(PathBuf::from);
+        let scratch = library.orca_scratch_dir().to_path_buf();
         tokio::task::spawn_blocking(move || {
-            build_project(&spec, &meshes, &target, machine, filament)
+            build_project(&spec, &meshes, &target, &defaults, &scratch)
         })
         .await
         .unwrap_or(false)
@@ -362,8 +463,8 @@ fn build_project(
     spec: &str,
     meshes: &[PathBuf],
     target: &Path,
-    machine: Option<PathBuf>,
-    filament: Option<PathBuf>,
+    defaults: &OrcaDefaults,
+    scratch: &Path,
 ) -> bool {
     let mut cmd = build_command(spec);
 
@@ -371,16 +472,34 @@ fn build_project(
     // a compatible process ("process not compatible with printer"), so we only
     // pass the printer if we can also resolve one of its processes; otherwise we
     // skip it and let Orca fall back to its built-in default.
-    if let Some(m) = machine.as_ref().filter(|p| p.exists()) {
-        if let Some(process) = find_process_for_machine(m) {
-            cmd.arg("--load-settings").arg(format!(
-                "{};{}",
-                m.to_string_lossy(),
-                process.to_string_lossy()
-            ));
-        }
+    let settings = defaults
+        .machine_path
+        .as_deref()
+        .and_then(|id| PresetSource::locate(id, PresetKind::Machine))
+        .and_then(|machine| {
+            let process = find_process_for_machine(&machine)?;
+            Some((machine, process))
+        });
+    let filament = defaults
+        .filament_path
+        .as_deref()
+        .and_then(|id| PresetSource::locate(id, PresetKind::Filament));
+
+    let staged = stage_presets(scratch, settings, filament).unwrap_or_else(|e| {
+        eprintln!("[orca] building without default presets: {e}");
+        StagedPresets::default()
+    });
+    if let Some(dir) = &staged.datadir {
+        cmd.arg("--datadir").arg(dir.path());
     }
-    if let Some(f) = filament.as_ref().filter(|p| p.exists()) {
+    if let Some((machine, process)) = &staged.settings {
+        cmd.arg("--load-settings").arg(format!(
+            "{};{}",
+            machine.to_string_lossy(),
+            process.to_string_lossy()
+        ));
+    }
+    if let Some(f) = &staged.filament {
         cmd.arg("--load-filaments").arg(f);
     }
 
@@ -393,14 +512,146 @@ fn build_project(
     run_bounded(cmd, BUILD_TIMEOUT)
 }
 
+/// Where a selected preset lives.
+#[derive(Debug, Clone, PartialEq)]
+enum PresetSource {
+    /// A preset JSON: a user preset, or a system preset of Orca before 2.5.
+    File(PathBuf),
+    /// A system preset inside a vendor cache (Orca 2.5+).
+    Cached { cache: PathBuf, name: String },
+}
+
+impl PresetSource {
+    /// `None` when the saved selection is no longer on disk.
+    fn locate(id: &str, kind: PresetKind) -> Option<Self> {
+        match split_cache_ref(id) {
+            Some((cache, name)) => has_cached_preset(cache, kind, name)
+                .then(|| Self::Cached { cache: cache.to_path_buf(), name: name.to_string() }),
+            None => Path::new(id).exists().then(|| Self::File(PathBuf::from(id))),
+        }
+    }
+}
+
+/// Preset files ready for one CLI run.
+#[derive(Default)]
+struct StagedPresets {
+    /// Throwaway Orca data dir holding staged presets; must outlive the run.
+    datadir: Option<tempfile::TempDir>,
+    settings: Option<(PathBuf, PathBuf)>,
+    filament: Option<PathBuf>,
+}
+
+/// The CLI only takes preset files from its data dir, and a cached preset has
+/// none: stage a private data dir with a stub user preset inheriting each one.
+fn stage_presets(
+    scratch: &Path,
+    settings: Option<(PresetSource, PresetSource)>,
+    filament: Option<PresetSource>,
+) -> std::io::Result<StagedPresets> {
+    let (machine, process) = settings.unzip();
+    let config_root = [&machine, &process, &filament].into_iter().flatten().find_map(|pick| {
+        match pick {
+            PresetSource::Cached { cache, .. } => cache.parent()?.parent().map(Path::to_path_buf),
+            PresetSource::File(_) => None,
+        }
+    });
+    let datadir = match &config_root {
+        Some(root) => {
+            std::fs::create_dir_all(scratch)?;
+            let dir = tempfile::Builder::new().prefix("datadir-").tempdir_in(scratch)?;
+            mirror_dir(&root.join("system"), &dir.path().join("system"))?;
+            Some(dir)
+        }
+        None => None,
+    };
+    let real_user = config_root.map(|root| root.join("user"));
+    let dirs = datadir.as_ref().map(|d| d.path()).zip(real_user.as_deref());
+
+    let machine = stage_preset(PresetKind::Machine, machine, dirs)?;
+    let process = stage_preset(PresetKind::Process, process, dirs)?;
+    let filament = stage_preset(PresetKind::Filament, filament, dirs)?;
+    Ok(StagedPresets { settings: machine.zip(process), filament, datadir })
+}
+
+/// `dirs` is the staged data dir and Orca's real `user` dir, when staging.
+fn stage_preset(
+    kind: PresetKind,
+    pick: Option<PresetSource>,
+    dirs: Option<(&Path, &Path)>,
+) -> std::io::Result<Option<PathBuf>> {
+    let (pick, (datadir, real_user)) = match (pick, dirs) {
+        (Some(pick), Some(dirs)) => (pick, dirs),
+        (Some(PresetSource::File(path)), None) => return Ok(Some(path)),
+        _ => return Ok(None),
+    };
+    let kind_dir = datadir.join("user/default").join(kind.label());
+    match pick {
+        PresetSource::Cached { name, .. } => {
+            std::fs::create_dir_all(&kind_dir)?;
+            let stub = serde_json::json!({
+                "type": kind.label(),
+                "name": name,
+                "from": "User",
+                "inherits": name,
+                "version": "2.5.0.0",
+            });
+            let file = kind_dir.join(format!("benchvault-{}.json", kind.label()));
+            std::fs::write(&file, stub.to_string())?;
+            Ok(Some(file))
+        }
+        // A user preset is matched inside the data dir, next to its siblings.
+        PresetSource::File(path) if path.starts_with(real_user) => {
+            let (Some(folder), Some(file_name)) = (path.parent(), path.file_name()) else {
+                return Ok(Some(path));
+            };
+            mirror_dir(folder, &kind_dir)?;
+            Ok(Some(kind_dir.join(file_name)))
+        }
+        PresetSource::File(path) => Ok(Some(path)),
+    }
+}
+
+/// Recreate `src` as `dst`, linking its entries rather than copying them.
+fn mirror_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)?.flatten() {
+        link_entry(&entry.path(), &dst.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn link_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(src, dst)
+}
+
+#[cfg(not(unix))]
+fn link_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_file() {
+        std::fs::copy(src, dst)?;
+    }
+    Ok(())
+}
+
 /// Find a process (print-settings) preset compatible with `machine`, preferring
-/// a standard 0.20mm profile. System presets name their processes
-/// `<quality> @<machine>`, and live in the machine's sibling `process/` dir.
-fn find_process_for_machine(machine: &Path) -> Option<PathBuf> {
+/// a standard 0.20mm profile.
+fn find_process_for_machine(machine: &PresetSource) -> Option<PresetSource> {
+    match machine {
+        PresetSource::File(path) => find_process_file(path).map(PresetSource::File),
+        PresetSource::Cached { cache, name } => {
+            let process = cached_process_for(&orca_cache::parse_path(cache).ok()?, name)?;
+            Some(PresetSource::Cached { cache: cache.clone(), name: process })
+        }
+    }
+}
+
+/// System presets name their processes `<quality> @<machine>`, and live in the
+/// machine's sibling `process/` dir.
+fn find_process_file(machine: &Path) -> Option<PathBuf> {
     let machine_name = machine.file_stem()?.to_string_lossy().into_owned();
     let process_dir = machine.parent()?.parent()?.join("process");
 
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(&process_dir)
+    std::fs::read_dir(&process_dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
@@ -410,22 +661,46 @@ fn find_process_for_machine(machine: &Path) -> Option<PathBuf> {
                 .map(|s| s.to_string_lossy().contains(&machine_name))
                 .unwrap_or(false)
         })
-        .collect();
+        .min_by_key(|p| process_rank(&p.file_stem().unwrap_or_default().to_string_lossy()))
+}
 
-    candidates.sort_by_key(|p| {
-        let s = p
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let rank = match (s.contains("0.20"), s.contains("standard")) {
-            (true, true) => 0,
-            (false, true) => 1,
-            (true, false) => 2,
-            _ => 3,
-        };
-        (rank, s)
-    });
-    candidates.into_iter().next()
+/// The printer's own default process (set on it or inherited), else the best
+/// process named after it.
+fn cached_process_for(cache: &VendorCache, machine: &str) -> Option<String> {
+    let usable = |name: &str| cache.processes.iter().any(|p| p.instantiable && p.name == name);
+
+    let mut current = machine;
+    // Bounded so an inheritance cycle in a damaged cache cannot hang.
+    for _ in 0..32 {
+        let Some(preset) = cache.machines.iter().find(|m| m.name == current) else { break };
+        if let Some(default) = preset.default_process.as_deref() {
+            if usable(default) {
+                return Some(default.to_string());
+            }
+            break;
+        }
+        current = &preset.inherits;
+    }
+
+    cache
+        .processes
+        .iter()
+        .filter(|p| p.instantiable && p.name.contains(machine))
+        .map(|p| p.name.as_str())
+        .min_by_key(|name| process_rank(name))
+        .map(str::to_string)
+}
+
+/// Sort key that puts a standard 0.20mm profile first.
+fn process_rank(name: &str) -> (u8, String) {
+    let s = name.to_lowercase();
+    let rank = match (s.contains("0.20"), s.contains("standard")) {
+        (true, true) => 0,
+        (false, true) => 1,
+        (true, false) => 2,
+        _ => 3,
+    };
+    (rank, s)
 }
 
 /// Launch the GUI on the given files without waiting for it to exit.
@@ -511,5 +786,130 @@ fn run_bounded(mut cmd: Command, timeout: Duration) -> bool {
                 return false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parsers::orca_cache::testing::{cache_bytes, preset, Preset};
+
+    /// An Orca config root with one cached vendor and one user filament.
+    fn config_root(default_process: Option<&str>) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let system = root.path().join("system");
+        std::fs::create_dir_all(&system).unwrap();
+        let cache = cache_bytes(
+            "Acme",
+            &[preset("0.16mm Fine @Acme One"), preset("0.20mm Standard @Acme One")],
+            &[preset("Acme PLA")],
+            &[
+                Preset { instantiation: "false", default_process, ..preset("fdm_common") },
+                Preset { inherits: "fdm_common", ..preset("Acme One") },
+            ],
+        );
+        std::fs::write(system.join("Acme.opc"), cache).unwrap();
+        let filaments = root.path().join("user/default/filament");
+        std::fs::create_dir_all(&filaments).unwrap();
+        std::fs::write(filaments.join("My PLA.json"), "{}").unwrap();
+        root
+    }
+
+    fn list(system: &Path) -> (Vec<OrcaPreset>, Vec<OrcaPreset>) {
+        let (mut machines, mut filaments) = (Vec::new(), Vec::new());
+        collect_cached_presets(system, &mut machines, &mut filaments);
+        (machines, filaments)
+    }
+
+    #[test]
+    fn lists_cached_presets_without_abstract_bases() {
+        let root = config_root(None);
+        let system = root.path().join("system");
+
+        let (machines, filaments) = list(&system);
+        assert_eq!(machines.len(), 1);
+        assert_eq!((machines[0].name.as_str(), machines[0].vendor.as_str()), ("Acme One", "Acme"));
+        assert_eq!(
+            split_cache_ref(&machines[0].path),
+            Some((system.join("Acme.opc").as_path(), "Acme One"))
+        );
+        assert_eq!(filaments.len(), 1);
+
+        // Once the vendor's JSON tree is back, the cache is not listed twice.
+        std::fs::write(system.join("Acme.json"), "{}").unwrap();
+        assert!(list(&system).0.is_empty());
+    }
+
+    #[test]
+    fn saved_json_selection_follows_into_cache() {
+        let root = config_root(None);
+        let cache = root.path().join("system/Acme.opc");
+        let old = |name: &str| {
+            let file = root.path().join("system/Acme/machine").join(format!("{name}.json"));
+            file.to_string_lossy().into_owned()
+        };
+
+        let id = follow_into_cache(old("Acme One"), PresetKind::Machine);
+        assert_eq!(id, cache_ref(&cache, "Acme One"));
+        assert!(PresetSource::locate(&id, PresetKind::Machine).is_some());
+
+        assert_eq!(follow_into_cache(old("Gone"), PresetKind::Machine), old("Gone"));
+        assert_eq!(PresetSource::locate(&cache_ref(&cache, "Gone"), PresetKind::Machine), None);
+        assert_eq!(PresetSource::locate(&old("Gone"), PresetKind::Machine), None);
+    }
+
+    #[test]
+    fn picks_inherited_default_process_then_name_match() {
+        let process = |default_process| {
+            let root = config_root(default_process);
+            let cache = orca_cache::parse_path(&root.path().join("system/Acme.opc")).unwrap();
+            cached_process_for(&cache, "Acme One")
+        };
+        assert_eq!(process(Some("0.16mm Fine @Acme One")).as_deref(), Some("0.16mm Fine @Acme One"));
+        assert_eq!(process(Some("missing")).as_deref(), Some("0.20mm Standard @Acme One"));
+        assert_eq!(process(None).as_deref(), Some("0.20mm Standard @Acme One"));
+    }
+
+    #[test]
+    fn stages_cached_presets_in_a_private_datadir() {
+        let root = config_root(None);
+        let scratch = tempfile::tempdir().unwrap();
+        let cache = root.path().join("system/Acme.opc");
+        let machine =
+            PresetSource::locate(&cache_ref(&cache, "Acme One"), PresetKind::Machine).unwrap();
+        let process = find_process_for_machine(&machine).unwrap();
+        let filament = PresetSource::File(root.path().join("user/default/filament/My PLA.json"));
+
+        let staged = stage_presets(scratch.path(), Some((machine, process)), Some(filament)).unwrap();
+        let datadir = staged.datadir.as_ref().unwrap().path();
+        assert!(datadir.join("system/Acme.opc").is_file());
+
+        let (machine, process) = staged.settings.unwrap();
+        let stub = |file: &Path| -> serde_json::Value {
+            assert!(file.starts_with(datadir.join("user/default")));
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        };
+        let machine = stub(&machine);
+        assert_eq!(machine["type"], "machine");
+        assert_eq!(machine["from"], "User");
+        assert_eq!(machine["inherits"], "Acme One");
+        assert_eq!(stub(&process)["inherits"], "0.20mm Standard @Acme One");
+
+        let filament = staged.filament.unwrap();
+        assert_eq!(filament, datadir.join("user/default/filament/My PLA.json"));
+        assert!(filament.is_file());
+
+        // Orca's own config gained nothing.
+        assert!(!root.path().join("user/default/machine").exists());
+    }
+
+    #[test]
+    fn file_presets_are_passed_through_unstaged() {
+        let file = PathBuf::from("/orca/user/default/filament/My PLA.json");
+        let staged =
+            stage_presets(Path::new("/unused"), None, Some(PresetSource::File(file.clone()))).unwrap();
+        assert!(staged.datadir.is_none());
+        assert_eq!(staged.filament, Some(file));
+        assert_eq!(staged.settings, None);
     }
 }
