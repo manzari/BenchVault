@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,6 +20,8 @@ use super::{ServiceError, ServiceResult};
 const MARKER_FILENAME: &str = ".benchvault.json";
 const MARKER_TMP_FILENAME: &str = ".benchvault.json.tmp";
 const PROBE_FILENAME: &str = ".benchvault-probe";
+const RECENT_DIR: &str = "Recent";
+const RECENT_LIMIT: usize = 30;
 
 // ---------- mount enumeration ----------
 
@@ -287,38 +289,7 @@ pub async fn sync_now(
         }
     };
 
-    let exportable = repository::gcode_metadata::list_exportable(&pool).await?;
-    let prior_manifest = load_manifest(&pool).await?;
-    let clean_kobra = super::settings::get_clean_kobra_gcode(&pool)
-        .await
-        .unwrap_or(false);
-
-    let mut desired: HashMap<PathBuf, ExportableGcode> = HashMap::new();
-    let mut total_bytes: u64 = 0;
-    for g in exportable {
-        let p = PathBuf::from(&g.relative_path);
-        total_bytes = total_bytes.saturating_add(g.size_bytes.max(0) as u64);
-        desired.insert(p, g);
-    }
-
-    // Prior per-file sync state, keyed by relative path. Copy decisions compare DB
-    // timestamps against what the manifest says we last mirrored — USB mtimes are
-    // useless on FAT/exFAT (2s granularity, timezone-dependent interpretation).
-    let prior_by_path: HashMap<&str, &UsbManifestFile> = prior_manifest
-        .files
-        .iter()
-        .map(|f| (f.relative_path.as_str(), f))
-        .collect();
-
-    let mut report = SyncReport {
-        started_at,
-        ..Default::default()
-    };
-    let mut next_files: Vec<UsbManifestFile> = Vec::with_capacity(desired.len());
-    let mut next_dirs: HashSet<PathBuf> = HashSet::new();
-    let mut bytes_done: u64 = 0;
-
-    let emit_progress = |percent: u8, message: Option<String>| {
+    let progress = |percent: u8, message: Option<String>| {
         events::emit(
             &app,
             AppEvent::JobProgress {
@@ -328,25 +299,48 @@ pub async fn sync_now(
             },
         );
     };
-    emit_progress(0, Some("starting".into()));
+    mirror_to(&pool, &library, &mount, deep, progress).await
+}
 
-    for (rel, g) in &desired {
-        let dst = mount.join(rel);
-        let src = library.absolute(rel);
-        let mut g = g.clone();
+/// Mirror the exportable gcodes into `mount`: the library tree, plus copies of the
+/// most recently updated objects' gcodes under `Recent/`.
+pub async fn mirror_to(
+    pool: &SqlitePool,
+    library: &Library,
+    mount: &Path,
+    deep: bool,
+    emit_progress: impl Fn(u8, Option<String>),
+) -> ServiceResult<SyncReport> {
+    let exportable = repository::gcode_metadata::list_exportable(pool).await?;
+    let prior_manifest = load_manifest(pool).await?;
+    let clean_kobra = super::settings::get_clean_kobra_gcode(pool)
+        .await
+        .unwrap_or(false);
 
-        // With Kobra cleaning on, strip the offending line from the library copy
-        // itself (the source of truth) before mirroring. Rewriting in place keeps
-        // the USB a faithful mirror and the size check below idempotent — once
-        // cleaned, later syncs find nothing to strip and don't re-copy.
-        if clean_kobra {
-            match super::files::clean_gcode_file_in_place(&library, &src) {
+    let mut report = SyncReport {
+        started_at: now_ts(),
+        ..Default::default()
+    };
+
+    let mut sources: HashMap<PathBuf, ExportableGcode> = HashMap::new();
+    for g in &exportable {
+        sources.insert(PathBuf::from(&g.relative_path), g.clone());
+    }
+
+    // With Kobra cleaning on, strip the offending line from the library copy
+    // itself (the source of truth) before mirroring. Rewriting in place keeps
+    // the USB a faithful mirror and the size check below idempotent — once
+    // cleaned, later syncs find nothing to strip and don't re-copy.
+    if clean_kobra {
+        for (rel, g) in sources.iter_mut() {
+            let src = library.absolute(rel);
+            match super::files::clean_gcode_file_in_place(library, &src) {
                 Ok(true) => {
                     if let Ok(meta) = std::fs::metadata(&src) {
                         let size = meta.len() as i64;
                         let sha = sha256_file(&src).ok();
                         let _ = repository::assets::update_size_sha(
-                            &pool,
+                            pool,
                             g.asset_id,
                             size,
                             sha.as_deref(),
@@ -360,13 +354,44 @@ pub async fn sync_now(
                 Err(e) => report.errors.push(format!("clean {}: {e}", rel.display())),
             }
         }
+    }
+
+    // Destination path on the USB → the gcode to put there.
+    let mut desired: HashMap<PathBuf, ExportableGcode> = sources.clone();
+    for (dst, src) in recent_targets(&exportable) {
+        if let Some(g) = sources.get(&src) {
+            desired.insert(dst, g.clone());
+        }
+    }
+    let total_bytes: u64 = desired
+        .values()
+        .fold(0, |sum, g| sum.saturating_add(g.size_bytes.max(0) as u64));
+
+    // Prior per-file sync state, keyed by relative path. Copy decisions compare DB
+    // timestamps against what the manifest says we last mirrored — USB mtimes are
+    // useless on FAT/exFAT (2s granularity, timezone-dependent interpretation).
+    let prior_by_path: HashMap<&str, &UsbManifestFile> = prior_manifest
+        .files
+        .iter()
+        .map(|f| (f.relative_path.as_str(), f))
+        .collect();
+
+    let mut next_files: Vec<UsbManifestFile> = Vec::with_capacity(desired.len());
+    let mut next_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut bytes_done: u64 = 0;
+
+    emit_progress(0, Some("starting".into()));
+
+    for (rel, g) in &desired {
+        let dst = mount.join(rel);
+        let src = library.absolute(Path::new(&g.relative_path));
 
         let rel_str = rel.to_string_lossy().to_string();
         let prior = prior_by_path.get(rel_str.as_str()).copied();
         // On success the manifest records the library copy's updated_at; on failure it
         // keeps the prior value so the next sync retries instead of assuming it's done.
         let mut synced_updated_at = Some(g.asset_updated_at);
-        match should_copy(&dst, &g, deep, prior) {
+        match should_copy(&dst, g, deep, prior) {
             Ok(NeedsCopy::No) => {}
             Ok(NeedsCopy::Yes { existed }) => {
                 match copy_atomic(&src, &dst) {
@@ -443,7 +468,7 @@ pub async fn sync_now(
     }
     for d in prune_seeds {
         let abs = mount.join(&d);
-        library::prune_empty_ancestors(&abs, &mount);
+        library::prune_empty_ancestors(&abs, mount);
     }
 
     let new_manifest = UsbManifest {
@@ -453,18 +478,81 @@ pub async fn sync_now(
             .map(|p| p.to_string_lossy().to_string())
             .collect(),
     };
-    save_manifest(&pool, &new_manifest).await?;
+    save_manifest(pool, &new_manifest).await?;
 
-    repository::settings::put(&pool, kv::USB_LAST_SYNC_AT, &now_ts().to_string()).await?;
+    repository::settings::put(pool, kv::USB_LAST_SYNC_AT, &now_ts().to_string()).await?;
     if report.errors.is_empty() {
-        let _ = repository::settings::delete(&pool, kv::USB_LAST_ERROR).await;
+        let _ = repository::settings::delete(pool, kv::USB_LAST_ERROR).await;
     } else {
-        let _ = repository::settings::put(&pool, kv::USB_LAST_ERROR, &report.errors[0]).await;
+        let _ = repository::settings::put(pool, kv::USB_LAST_ERROR, &report.errors[0]).await;
     }
 
     report.finished_at = now_ts();
     emit_progress(100, None);
     Ok(report)
+}
+
+/// Extra `(usb path, library path)` copies for the `Recent/` dir: every exportable
+/// gcode of the most recently updated objects, flattened to `Recent/<object>/<file>`
+/// (the Kobra lists at most two folders deep). Copies, as FAT can't hold symlinks.
+fn recent_targets(exportable: &[ExportableGcode]) -> Vec<(PathBuf, PathBuf)> {
+    let mut by_object: BTreeMap<i64, Vec<&ExportableGcode>> = BTreeMap::new();
+    let mut top_level: HashSet<String> = HashSet::new();
+    for g in exportable {
+        by_object.entry(g.object_id.0).or_default().push(g);
+        if let Some(first) = Path::new(&g.relative_path).components().next() {
+            top_level.insert(first.as_os_str().to_string_lossy().to_ascii_lowercase());
+        }
+    }
+    // A library folder may itself be called "Recent"; never share its directory.
+    let root = claim(&mut top_level, RECENT_DIR, |n| format!("{RECENT_DIR} {}", n + 1));
+
+    let mut recent: Vec<(i64, i64)> = by_object
+        .iter()
+        .map(|(id, gcodes)| (gcodes[0].object_updated_at, *id))
+        .collect();
+    recent.sort_unstable_by(|a, b| b.cmp(a));
+    recent.truncate(RECENT_LIMIT);
+    // Name in id order so an object keeps its dir while others come and go.
+    recent.sort_unstable_by_key(|&(_, id)| id);
+
+    let mut out = Vec::new();
+    let mut dirs: HashSet<String> = HashSet::new();
+    for (_, id) in recent {
+        let mut gcodes = by_object[&id].clone();
+        gcodes.sort_unstable_by_key(|g| g.asset_id.0);
+        let base = library::sanitize_segment(&gcodes[0].object_dir_name);
+        let dir = claim(&mut dirs, &base, |n| suffixed(&format!("{base}__{id}"), "", n));
+        let mut files: HashSet<String> = HashSet::new();
+        for g in gcodes {
+            let src = PathBuf::from(&g.relative_path);
+            let Some(name) = src.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let (stem, ext) = library::split_extension(name);
+            let alt = format!("{stem}_{}", g.asset_id.0);
+            let file = claim(&mut files, name, |n| suffixed(&alt, ext, n));
+            out.push((Path::new(&root).join(&dir).join(file), src));
+        }
+    }
+    out
+}
+
+/// `name` if still free, else the first free `alt(1)`, `alt(2)`, …; compared
+/// case-insensitively because FAT is.
+fn claim(taken: &mut HashSet<String>, name: &str, alt: impl Fn(u32) -> String) -> String {
+    let mut cand = name.to_string();
+    let mut n = 0;
+    while !taken.insert(cand.to_ascii_lowercase()) {
+        n += 1;
+        cand = alt(n);
+    }
+    cand
+}
+
+fn suffixed(stem: &str, ext: &str, n: u32) -> String {
+    let stem = if n > 1 { format!("{stem}_{n}") } else { stem.to_string() };
+    if ext.is_empty() { stem } else { format!("{stem}.{ext}") }
 }
 
 enum NeedsCopy {
@@ -486,6 +574,10 @@ fn should_copy(
         Err(_) => return Ok(NeedsCopy::Yes { existed: false }),
     };
     if meta.len() as i64 != g.size_bytes {
+        return Ok(NeedsCopy::Yes { existed: true });
+    }
+    // A `Recent/` path can pass to another object's gcode of the same name.
+    if prior.is_some_and(|p| p.asset_id != g.asset_id.0) {
         return Ok(NeedsCopy::Yes { existed: true });
     }
     if let Some(synced_at) = prior.and_then(|p| p.synced_updated_at) {

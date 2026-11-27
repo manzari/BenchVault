@@ -73,7 +73,7 @@ flowchart LR
   - **Thingiverse** — title, author, license, and cover image; with an API token the model files are downloaded too.
   - **Git hosts** — GitHub, GitLab, or Codeberg repositories (or a `/tree/<branch>/<folder>` subfolder link) are downloaded and every model/gcode/image inside is parsed into the object; any other `.git` URL is cloned. Optional per-host tokens unlock private repos.
   - **MyMiniFactory** — title, author, license, and cover image via an API key (file downloads require their OAuth login, not yet supported).
-- **USB sync** — detect mounted drives and sync gcodes to them with a manifest, for printers fed by USB stick.
+- **USB sync** — detect mounted drives and sync gcodes to them with a manifest, for printers fed by USB stick. The drive mirrors the folder tree and also gets a `Recent/` folder with copies of the gcode of the 30 most recently updated objects (`Recent/<object>/<file>`, copies because FAT32 has no symlinks).
 - **Auto-ingest** — a background watcher picks up files dropped into the library directory and files them automatically.
 - **Full-text search** — SQLite FTS5 across the library.
 - **AI access (MCP)** — an optional local MCP server lets Claude Code (or another MCP client) browse, search and, if you allow it, organize the library. Folders and objects marked **Hide from AI** are left out. See [AI access (MCP)](#ai-access-mcp).

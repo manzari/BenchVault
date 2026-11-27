@@ -1,8 +1,9 @@
 use sqlx::{Row, SqlitePool};
 
 use crate::db::now_ts;
-use crate::domain::{AssetId, GcodeMetadata};
+use crate::domain::{AssetId, GcodeMetadata, ObjectId};
 
+/// One row per (gcode asset, owning object).
 #[derive(Clone)]
 pub struct ExportableGcode {
     pub asset_id: AssetId,
@@ -10,6 +11,9 @@ pub struct ExportableGcode {
     pub size_bytes: i64,
     pub asset_updated_at: i64,
     pub sha256: Option<String>,
+    pub object_id: ObjectId,
+    pub object_dir_name: String,
+    pub object_updated_at: i64,
 }
 
 pub async fn upsert(pool: &SqlitePool, m: &GcodeMetadata) -> sqlx::Result<()> {
@@ -92,7 +96,9 @@ pub async fn set_export_to_usb(
 
 pub async fn list_exportable(pool: &SqlitePool) -> sqlx::Result<Vec<ExportableGcode>> {
     let rows = sqlx::query(
-        "SELECT a.id, a.relative_path, a.size_bytes, a.updated_at, a.sha256
+        "SELECT a.id, a.relative_path, a.size_bytes, a.updated_at, a.sha256,
+                o.id AS object_id, COALESCE(o.dir_name, o.name) AS object_dir_name,
+                o.updated_at AS object_updated_at
            FROM gcode_metadata gm
            JOIN assets a         ON a.id       = gm.asset_id
            JOIN object_assets oa ON oa.asset_id = a.id AND oa.role = 'gcode'
@@ -111,6 +117,9 @@ pub async fn list_exportable(pool: &SqlitePool) -> sqlx::Result<Vec<ExportableGc
             size_bytes: r.try_get::<Option<i64>, _>("size_bytes").ok().flatten().unwrap_or(0),
             asset_updated_at: r.get::<i64, _>("updated_at"),
             sha256: r.try_get("sha256").ok(),
+            object_id: ObjectId(r.get::<i64, _>("object_id")),
+            object_dir_name: r.get("object_dir_name"),
+            object_updated_at: r.get::<i64, _>("object_updated_at"),
         })
         .collect())
 }

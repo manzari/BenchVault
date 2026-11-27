@@ -255,6 +255,11 @@ export function SettingsPage() {
             the drive is plugged in, or on demand via Sync now. Files on the USB outside the
             app&rsquo;s tracked set are never touched.
           </Text>
+          <Text size="sm" c="dimmed">
+            The GCode of the 30 most recently updated objects is also copied into a{" "}
+            <Code>Recent</Code> folder on the drive, one sub-folder per object, so the latest
+            projects are two taps away on the printer.
+          </Text>
 
           <Checkbox
             label="Sync automatically when the library changes or the USB is plugged in"

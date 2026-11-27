@@ -136,7 +136,7 @@ pub fn unique_filename(target_dir: &Path, original_filename: &str, asset_id: i64
     unreachable!()
 }
 
-fn split_extension(name: &str) -> (&str, &str) {
+pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(idx) if idx > 0 && idx < name.len() - 1 => (&name[..idx], &name[idx + 1..]),
         _ => (name, ""),
