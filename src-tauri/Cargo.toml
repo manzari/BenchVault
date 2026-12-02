@@ -1,6 +1,6 @@
 [package]
 name = "benchvault"
-version = "0.1.2"
+version = "0.2.0"
 description = "Desktop app for organizing 3D-printing projects"
 authors = ["manzari"]
 repository = "https://git.hauptstadt.monster/manzari/BenchVault"
