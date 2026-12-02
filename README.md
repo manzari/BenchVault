@@ -68,13 +68,13 @@ flowchart LR
 - **Docs & CAD scripts** — keep markdown notes (rendered as GitHub-flavored markdown) and CadQuery/OpenSCAD scripts filed alongside the part.
 - **Gcode metadata** — slicer, profile, print time, filament usage parsed on import. Supports the PrusaSlicer family (PrusaSlicer, SuperSlicer, OrcaSlicer, BambuStudio) and Cura.
 - **OpenSCAD support** — open `.scad` sources in the OpenSCAD GUI, render previews via the OpenSCAD CLI (cached on disk), and see extracted customizer parameters, dependencies, and module/function names in the CAD Scripts list.
-- **Slicer hand-off** — open assets directly in OrcaSlicer.
+- **Slicer hand-off** — open a part or a 3MF directly in OrcaSlicer, or build an Orca project (`<object>.3mf`) from all of an object's STL and OBJ parts with your default printer and filament presets; the project lands in the object's folder and is filed with it. Presets are read from Orca's profiles, including the `.opc` preset caches of OrcaSlicer 2.5+; Flatpak installs are detected too.
 - **Import from URL** — one field, source auto-detected from the link:
   - **Thingiverse** — title, author, license, and cover image; with an API token the model files are downloaded too.
   - **Git hosts** — GitHub, GitLab, or Codeberg repositories (or a `/tree/<branch>/<folder>` subfolder link) are downloaded and every model/gcode/image inside is parsed into the object; any other `.git` URL is cloned. Optional per-host tokens unlock private repos.
   - **MyMiniFactory** — title, author, license, and cover image via an API key (file downloads require their OAuth login, not yet supported).
 - **USB sync** — detect mounted drives and sync gcodes to them with a manifest, for printers fed by USB stick. The drive mirrors the folder tree and also gets a `Recent/` folder with copies of the gcode of the 30 most recently updated objects (`Recent/<object>/<file>`, copies because FAT32 has no symlinks).
-- **Auto-ingest** — a background watcher picks up files dropped into the library directory and files them automatically.
+- **Auto-ingest** — a background watcher picks up files dropped into the library directory and files them automatically. Folders and objects moved or renamed on disk are followed: they keep their files, notes and tags instead of splitting into a second object.
 - **Full-text search** — SQLite FTS5 across the library.
 - **AI access (MCP)** — an optional local MCP server lets Claude Code (or another MCP client) browse, search and, if you allow it, organize the library. Folders and objects marked **Hide from AI** are left out. See [AI access (MCP)](#ai-access-mcp).
 
@@ -85,7 +85,7 @@ Everything you import is stored as a plain file in the managed library. The tabl
 | Format | Stored |  Metadata   |     Preview     | Render |    Hand-off     |
 |---|:------:|:-----------:|:---------------:|:------:|:---------------:|
 | **STL** (`.stl`) |   ✅   | ✅ geometry |       ✅        |   —    |   ✅ to orca    |
-| **OBJ** (`.obj`) |   ✅   | ✅ geometry |       ✅        |   —    |        —        |
+| **OBJ** (`.obj`) |   ✅   | ✅ geometry |       ✅        |   —    |   ✅ to orca    |
 | **3MF** (`.3mf`) |   ✅   |     ✅      |        —        |   —    |   ✅ to orca    |
 | **G-code** (`.gcode`, `.gco`, `.g`) |   ✅   |     ✅      |        —        |   —    |        ✅ to usb drive        |
 | G-code binary (`.bgcode`) |   ✅   |      —      |        —        |   —    | ✅ to usb drive |
@@ -97,7 +97,7 @@ Everything you import is stored as a plain file in the managed library. The tabl
 | Images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.svg`) |   ✅   |      —      | ✅ some formats |   —    |        —        |
 | Anything else (`.pdf`, `.zip`, …) |   ✅   |      —      |        —        |   —    |        —        |
 
-Models (STL/OBJ/STEP/3MF) share one **Models** section; STL and OBJ render directly in the in-app 3D viewer, while STEP and 3MF are stored and listed (3MF still gets its geometry and metadata parsed on import). OpenSCAD and CadQuery scripts share a **CAD Scripts** section (OpenSCAD sources also render to a previewable mesh, and their parameters/dependencies are listed). Markdown files render as formatted notes in a **Docs / Notes** section, and plain `.txt` files render verbatim there too. Images double as object cover art (snapshot the 3D viewer, set any imported image, or let a 3MF's embedded thumbnail fill in). STL parts are the only assets sent to OrcaSlicer.
+Models (STL/OBJ/STEP/3MF) share one **Models** section; STL and OBJ render directly in the in-app 3D viewer, while STEP and 3MF are stored and listed (3MF still gets its geometry and metadata parsed on import). OpenSCAD and CadQuery scripts share a **CAD Scripts** section (OpenSCAD sources also render to a previewable mesh, and their parameters/dependencies are listed). Markdown files render as formatted notes in a **Docs / Notes** section, and plain `.txt` files render verbatim there too. Images double as object cover art (snapshot the 3D viewer, set any imported image, or let a 3MF's embedded thumbnail fill in). STL and OBJ parts go into the Orca project; single parts and 3MF files can also be opened in OrcaSlicer directly.
 
 ## AI access (MCP)
 
