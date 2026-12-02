@@ -189,7 +189,28 @@ There are no delete tools; nothing can be deleted through MCP. The write tools c
 
 ## Install
 
-Build from source (see below) and install the resulting bundle, or on Debian/Ubuntu let the Makefile do both:
+Linux (x86_64) packages are published to the [package registry](https://git.hauptstadt.monster/manzari/-/packages) on git.hauptstadt.monster.
+
+**Debian / Ubuntu**
+
+```sh
+sudo curl -fsSL https://git.hauptstadt.monster/api/packages/manzari/debian/repository.key -o /etc/apt/keyrings/benchvault.asc
+echo "deb [signed-by=/etc/apt/keyrings/benchvault.asc] https://git.hauptstadt.monster/api/packages/manzari/debian stable main" | sudo tee /etc/apt/sources.list.d/benchvault.list
+sudo apt update && sudo apt install bench-vault
+```
+
+**Fedora / RHEL**
+
+```sh
+sudo dnf config-manager addrepo --from-repofile=https://git.hauptstadt.monster/api/packages/manzari/rpm/stable.repo
+sudo dnf install bench-vault
+```
+
+With dnf 4, add the repo with `sudo dnf config-manager --add-repo <same URL>`. New versions then arrive with the normal system updates.
+
+**AppImage** — download `BenchVault_<version>_amd64.AppImage` from the [benchvault package](https://git.hauptstadt.monster/manzari/-/packages/generic/benchvault), make it executable (`chmod +x`) and run it.
+
+**From source** — build it (see below) and install the resulting bundle, or on Debian/Ubuntu let the Makefile do both:
 
 ```sh
 make install-host   # builds the .deb and installs it via apt
@@ -233,6 +254,13 @@ npm run tauri build
 ```
 
 Produces `.deb` / `.rpm` / `.AppImage` on Linux. Windows/macOS targets build but aren't tested or gated by CI yet.
+
+## Release
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml` (plus its entry in `Cargo.lock`) and `src-tauri/tauri.conf.json`, commit, and tag `vX.Y.Z`.
+2. `make publish` builds the bundles, uploads the `.deb`, `.rpm` and `.AppImage` to the package registry of the `origin` host and links them to the repo. `make publish-only` uploads bundles that are already built.
+
+Publishing authenticates with your [`fj`](https://codeberg.org/forgejo-contrib/forgejo-cli) login for that host (`fj -H git.hauptstadt.monster auth add-key`); the token needs package write access. No token is kept in the repo.
 
 ## Architecture
 

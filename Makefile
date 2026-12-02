@@ -51,16 +51,16 @@ reinstall: install-host ## Alias for install-host (apt reinstalls/upgrades in pl
 uninstall: ## Remove BenchVault from this host
 	sudo apt remove -y bench-vault
 
-## --- Publish to the Codeberg package registry (needs CODEBERG_TOKEN) ---
+## --- Publish to the Forgejo package registry of `origin` (auth: fj login) ---
 
-publish: ## Build the bundles, upload them to Codeberg packages and link them to the repo
-	scripts/publish-to-codeberg.sh
+publish: ## Build the bundles, upload them to the Forgejo package registry and link them to the repo
+	scripts/publish-packages.sh
 
-publish-only: ## Upload the already-built bundles to Codeberg and link them
-	scripts/publish-to-codeberg.sh --no-build
+publish-only: ## Upload the already-built bundles and link them
+	scripts/publish-packages.sh --no-build
 
 publish-link: ## Only (re)link the already-uploaded packages to the repo
-	scripts/publish-to-codeberg.sh --link-only
+	scripts/publish-packages.sh --link-only
 
 ## --- Demo screenshots (headless, in Docker — never touches your real library) ---
 

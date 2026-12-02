@@ -1,38 +1,16 @@
 #!/usr/bin/env bash
-# Publish the current version's bundles to the Codeberg (Forgejo) package
-# registry and link each package to the repository.
+# Publish the current version's bundles to the Forgejo package registry of the
+# `origin` host and link them to the repo. Auth comes from the fj CLI login.
 #
-#   .deb       -> debian registry   (apt)
-#   .rpm       -> rpm registry      (dnf/yum)
-#   .AppImage  -> generic registry
+#   .deb -> debian, .rpm -> rpm, .AppImage -> generic
 #
-# Docs: https://forgejo.org/docs/latest/user/packages/
-#
-# Usage:
-#   CODEBERG_TOKEN=... scripts/publish-to-codeberg.sh             # build, upload, link
-#   CODEBERG_TOKEN=... scripts/publish-to-codeberg.sh --no-build  # upload existing bundles
-#   CODEBERG_TOKEN=... scripts/publish-to-codeberg.sh --link-only # only (re)link packages
-#
-# Environment:
-#   CODEBERG_TOKEN            required — personal access token with package:write
-#   CODEBERG_USER             basic-auth user (default: owner)
-#   CODEBERG_HOST             default: codeberg.org
-#   CODEBERG_OWNER/REPO       default: parsed from the `origin` remote
-#   DEB_DISTRIBUTION          default: stable
-#   DEB_COMPONENT             default: main
-#   RPM_GROUP                 default: stable
+# Usage: scripts/publish-packages.sh [--no-build | --link-only]
+# Env:   FORGEJO_HOST/OWNER/REPO (default: from `origin`),
+#        DEB_DISTRIBUTION (stable), DEB_COMPONENT (main), RPM_GROUP (stable)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUNDLE_DIR="$REPO_ROOT/src-tauri/target/release/bundle"
-
-# Load .env from the repo root (variables there may lack `export`).
-if [[ -f "$REPO_ROOT/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$REPO_ROOT/.env"
-  set +a
-fi
 
 BUILD=1
 UPLOAD=1
@@ -41,17 +19,24 @@ case "${1:-}" in
   --link-only) BUILD=0; UPLOAD=0 ;;
 esac
 
-: "${CODEBERG_TOKEN:?Set CODEBERG_TOKEN to a token with package:write scope}"
-HOST="${CODEBERG_HOST:-codeberg.org}"
-
-# owner/repo from ssh://git@host/owner/repo.git or git@host:owner/repo.git
+# ssh://git@host/owner/repo.git, git@host:owner/repo.git or https://host/owner/repo
 remote="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
-slug="${remote#*"$HOST"}"; slug="${slug#[:/]}"; slug="${slug%.git}"
-OWNER="${CODEBERG_OWNER:-${slug%%/*}}"
-REPO="${CODEBERG_REPO:-${slug##*/}}"
-[[ -n "$OWNER" && -n "$REPO" && "$OWNER" != "$REPO" ]] \
-  || { echo "!! Cannot derive owner/repo from '$remote'; set CODEBERG_OWNER and CODEBERG_REPO" >&2; exit 1; }
-USER_NAME="${CODEBERG_USER:-$OWNER}"
+rest="${remote#*://}"; rest="${rest#*@}"
+slug="${rest#*[:/]}"; slug="${slug%.git}"
+HOST="${FORGEJO_HOST:-${rest%%[:/]*}}"
+OWNER="${FORGEJO_OWNER:-${slug%%/*}}"
+REPO="${FORGEJO_REPO:-${slug##*/}}"
+[[ -n "$HOST" && -n "$OWNER" && -n "$REPO" && "$OWNER" != "$REPO" ]] \
+  || { echo "!! Cannot derive host/owner/repo from '$remote'; set FORGEJO_HOST, FORGEJO_OWNER and FORGEJO_REPO" >&2; exit 1; }
+
+FJ_KEYS="${XDG_DATA_HOME:-$HOME/.local/share}/forgejo-cli/keys.json"
+fj -H "$HOST" user view >/dev/null 2>&1 \
+  || { echo "!! fj is not logged in to $HOST; run: fj -H $HOST auth add-key" >&2; exit 1; }
+TOKEN="$(node -e '
+  const k = require(process.argv[1]).hosts?.[process.argv[2]];
+  if (!k?.token) process.exit(1);
+  console.log(k.token);' "$FJ_KEYS" "$HOST")" \
+  || { echo "!! No fj token for $HOST in $FJ_KEYS" >&2; exit 1; }
 
 DEB_DISTRIBUTION="${DEB_DISTRIBUTION:-stable}"
 DEB_COMPONENT="${DEB_COMPONENT:-main}"
@@ -74,7 +59,7 @@ if [[ $BUILD -eq 1 ]]; then
 fi
 
 # Curl auth via stdin config so the token never lands in the process list.
-auth_config() { printf 'user = "%s:%s"\n' "$USER_NAME" "$CODEBERG_TOKEN"; }
+auth_config() { printf 'user = "%s:%s"\n' "$OWNER" "$TOKEN"; }
 
 RESPONSE="$(mktemp)"
 trap 'rm -f "$RESPONSE"' EXIT
