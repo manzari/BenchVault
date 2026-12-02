@@ -6,7 +6,8 @@
         check fmt clippy test bindings clean \
         install-host clean-install-host reinstall uninstall \
         publish publish-only publish-link \
-        shots-image spike-webgl spike-tauri seed-bin shots
+        shots-image spike-webgl spike-tauri seed-bin shots \
+        promo promo-up promo-shots
 
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
 DEB_DIR := src-tauri/target/release/bundle/deb
@@ -98,6 +99,31 @@ spike-tauri: shots-image ## Drive the real binary through tauri-driver
 		--entrypoint /spike/run-tauri-spike.sh bv-shots
 	mkdir -p docs/screenshots
 	docker cp bv-shots-run:/out/tauri-spike.png docs/screenshots/
+	docker rm -f bv-shots-run >/dev/null
+
+## --- Landing page (promo/ is the content, promo/engine renders it) ---
+
+PROMO_IMAGE := benchvault-promo
+PROMO_PORT ?= 8888
+
+promo: ## Build the landing page image, with placeholder legal pages
+	docker build -q -t $(PROMO_IMAGE) --build-arg ALLOW_PLACEHOLDER_LEGAL=1 promo
+
+promo-up: promo ## Build the landing page and serve it on localhost:8888
+	@echo "http://localhost:$(PROMO_PORT)"
+	docker run --rm -p 127.0.0.1:$(PROMO_PORT):80 $(PROMO_IMAGE)
+
+promo-shots: shots-image ## Seed a demo library in Docker and capture promo/images/
+	@test -x "$(BIN)" || { echo "No release binary — run 'make build' first"; exit 1; }
+	@test -x "$(SEED)" || { echo "No seeder — run 'make seed-bin' first"; exit 1; }
+	docker rm -f bv-shots-run >/dev/null 2>&1 || true
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	test -n "$$THINGIVERSE_TOKEN" || { echo "THINGIVERSE_TOKEN not set — see README 'Demo screenshots'"; exit 1; }; \
+	docker run --name bv-shots-run \
+		-e THINGIVERSE_TOKEN \
+		-v "$(BIN)":/usr/bin/benchvault:ro -v "$(SEED)":/app/seed_demo:ro \
+		--entrypoint /spike/run-promo-shots.sh bv-shots
+	docker cp bv-shots-run:/out/. promo/images/
 	docker rm -f bv-shots-run >/dev/null
 
 ## --- Frontend only (most invoke() calls fail without the Tauri shell) ---

@@ -25,6 +25,8 @@ cargo test <name>                 # single test by name substring
 
 The `Makefile` wraps these (`make check`, `make test NAME=…`, `make bindings`, `make clippy`; `make help` lists all). Besides unit tests in `src/`, there are Rust integration tests in `src-tauri/tests/` (shared fixtures, including the `CANARY` privacy seed, in `tests/common/`); the `mcp_*.rs` tests drive the real server over HTTP on `127.0.0.1`. There is no JS test runner or linter wired up yet. There is no CI.
 
+`promo/` is the landing page: content for the apppage engine, a copy of which is vendored in `promo/engine` (the commit is named in `promo/Dockerfile`). Don't edit `promo/engine` by hand; engine changes belong in the apppage repo and are copied over. `make promo-up` builds and serves the page, `make promo-shots` recaptures `promo/images/` with `demo/docker/promo_shots.py`.
+
 ## Architecture
 
 This is a **Tauri 2** desktop app: a Rust binary that hosts a webview rendering a React/Vite frontend. The two halves talk via Tauri's `invoke()` IPC and an event channel.

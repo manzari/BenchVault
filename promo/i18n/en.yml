@@ -1,0 +1,138 @@
+code: en
+label: English
+short: EN
+
+meta:
+  description: BenchVault is a desktop library for 3D-printing projects. It keeps the models, CAD sources, sliced gcode, photos and notes of each thing you print together, reads the slicer settings from your gcode and makes all of it searchable.
+  tagline: A library for your 3D-printing projects.
+
+# A desktop app has no phone screens, so there is no screenshots: block and no
+# hero.screenshot_1/2. The window gallery (webapp) is the screenshot section;
+# brand.css hides the phone frames and points the Screenshots link at it.
+nav:
+  features: Features
+  screenshots: Screenshots
+  download: Install
+  language_switch_aria: Switch language
+
+hero:
+  title: "Every print project in one place."
+  subtitle: "BenchVault is a desktop library for 3D printing. Each object keeps its models, CAD sources, sliced gcode, photos and notes together, with the slicer settings read from the gcode and a 3D preview of every part."
+  web_screenshot:
+    icon: "fas fa-cubes"
+    label: "The library with its folder tree and the most recently updated objects"
+    image: "/assets/images/library.webp"
+
+features:
+  tag: "Features"
+  title: "From the CAD file to the USB stick"
+  subtitle: "A print project is more than one STL. BenchVault files everything that belongs to it under one object and works with the tools you already use."
+  items:
+    - icon: "fas fa-folder-tree"
+      title: "Objects, not loose files"
+      description: "An object groups the models, CAD scripts, gcode, images and notes of one thing you print. Nested folders, tags and cover images keep a large library readable."
+    - icon: "fas fa-cube"
+      title: "3D preview and geometry"
+      description: "Turn STL and OBJ parts around in the built-in viewer and save any angle as the cover. Size, volume, triangle count and watertightness are computed on import, for 3MF files too."
+    - icon: "fas fa-layer-group"
+      title: "Gcode that explains itself"
+      description: "Slicer, profile, layer height, print time and filament use are read from the file. Works with PrusaSlicer, SuperSlicer, OrcaSlicer, BambuStudio and Cura."
+    - icon: "fas fa-code"
+      title: "OpenSCAD and CadQuery"
+      description: "Scripts are filed next to the parts they produce. OpenSCAD sources render to a preview and list their customizer parameters, dependencies and modules."
+    - icon: "fas fa-share-from-square"
+      title: "Hand-off to OrcaSlicer"
+      description: "Open a part in OrcaSlicer, or build an Orca project from all parts of an object with your default printer and filament. Gcode saved into the object's folder is picked up and filed on its own."
+    - icon: "fas fa-link"
+      title: "Import from a URL"
+      description: "Paste a link to a Thingiverse thing, a MyMiniFactory object or a Git repository on GitHub, GitLab or Codeberg. The object arrives with its title, author, license and cover, and with its files where the source allows it."
+    - icon: "fab fa-usb"
+      title: "USB sync"
+      description: "For printers fed by USB stick: sync your gcode to a mounted drive in the same folder layout, plus a Recent folder with the 30 objects you updated last."
+    - icon: "fas fa-robot"
+      title: "AI access you control"
+      description: "An optional local MCP server lets Claude Code or another assistant search and organize the library. It is off until you turn it on, read-only until you allow more, and anything marked Hide from AI stays out."
+    - icon: "fas fa-hard-drive"
+      title: "Plain files on your disk"
+      description: "The library is a readable folder tree you can browse and back up. Full-text search covers names, notes and file names. No account and no cloud."
+
+webapp:
+  tag: "Screenshots"
+  title: "A look at the library"
+  subtitle: "Shown with a demo library of models imported from Thingiverse."
+  items:
+    - icon: "fas fa-cubes"
+      label: "The library with its folder tree and the most recently updated objects"
+      image: "/assets/images/library.webp"
+    - icon: "fas fa-cube"
+      label: "An object with its cover, notes, source and the 3D preview of a part"
+      image: "/assets/images/object.webp"
+    - icon: "fas fa-layer-group"
+      label: "A gcode file with the slicer settings read from it, above the notes of the object"
+      image: "/assets/images/gcode.webp"
+    - icon: "fas fa-magnifying-glass"
+      label: "Search results across objects, folders and files"
+      image: "/assets/images/search.webp"
+    - icon: "fas fa-link"
+      label: "The import dialog with a repository link"
+      image: "/assets/images/import.webp"
+    - icon: "fas fa-robot"
+      label: "The AI access settings with the MCP server switched on"
+      image: "/assets/images/ai-access.webp"
+
+cta:
+  title: "Install BenchVault"
+  subtitle: "Packages for Debian, Ubuntu and Fedora come from an apt or dnf repository and update with the rest of the system. There is an AppImage as well. The commands are in the README."
+
+store_buttons:
+  webapp:
+    small: "Open the"
+    label: "Web App"
+  appstore:
+    small: "Download on the"
+    label: "App Store"
+  playstore:
+    small: "Get it on"
+    label: "Google Play"
+  fdroid:
+    small: "Get it on"
+    label: "F-Droid"
+  homeassistant:
+    small: "Add it to"
+    label: "Home Assistant"
+  source:
+    small: "Packages and"
+    label: "Source code"
+  contact:
+    small: "Questions?"
+    label: "Get in touch"
+  coming_soon:
+    small: "Stay tuned"
+    label: "Coming soon"
+
+cta_buttons:
+  webapp: "Open the web app"
+  appstore: "Download for iOS"
+  playstore: "Get it on Google Play"
+  fdroid: "Get it on F-Droid"
+  homeassistant: "Add to Home Assistant"
+  source: "Install instructions and source code"
+  contact: "Get in touch"
+  coming_soon: "Coming soon"
+
+footer:
+  privacy: "Privacy Policy"
+  terms: "Terms of Service"
+  impressum: "Impressum"
+  contact: "Contact"
+  source: "Source Code"
+  rights: "All rights reserved. Not affiliated with OrcaSlicer, Thingiverse or MyMiniFactory."
+
+page:
+  last_updated: "Last updated:"
+
+not_found:
+  title: "Page not found"
+  heading: "This page does not exist."
+  subtitle: "The link may be old, or the address was mistyped."
+  back: "Back to the start page"

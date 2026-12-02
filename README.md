@@ -262,6 +262,17 @@ Produces `.deb` / `.rpm` / `.AppImage` on Linux. Windows/macOS targets build but
 
 Publishing authenticates with your [`fj`](https://codeberg.org/forgejo-contrib/forgejo-cli) login for that host (`fj -H git.hauptstadt.monster auth add-key`); the token needs package write access. No token is kept in the repo.
 
+## Landing page
+
+[benchvault.manzari.dev](https://benchvault.manzari.dev) is built from `promo/` by the apppage engine, a copy of which is in `promo/engine`: texts in `promo/i18n/en.yml`, links and Impressum data in `promo/_config.yml`, colours in `promo/brand.css`, and the privacy policy and terms from `promo/engrossify.yaml`. `promo/compose.yaml` is the deployment and names the one secret its build needs.
+
+```sh
+make promo-up      # build the page with placeholder legal texts and serve it on localhost:8888
+make promo-shots   # seed the demo library and capture promo/images/
+```
+
+The images on the page are real screens of the app. `make promo-shots` drives the release binary over the same demo library as `make shots`, so it needs the same three things: `make build`, `make seed-bin` and the Thingiverse token in `.env`.
+
 ## Architecture
 
 The Rust backend follows a strict `commands → service → repository → db` layering; the frontend talks to it through generated typed bindings.

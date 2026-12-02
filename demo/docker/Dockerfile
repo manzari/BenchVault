@@ -25,14 +25,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fonts-dejavu-core \
       python3 \
       python3-selenium \
+      webp \
       ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=driver /out/bin/tauri-driver /usr/local/bin/tauri-driver
 
 WORKDIR /spike
-COPY webgl.html spike.py tauri_spike.py shots.py ./
-COPY run-webgl-spike.sh run-tauri-spike.sh run-shots.sh ./
-RUN chmod +x run-webgl-spike.sh run-tauri-spike.sh run-shots.sh
+COPY webgl.html spike.py tauri_spike.py shots.py promo_shots.py ./
+COPY run-webgl-spike.sh run-tauri-spike.sh run-shots.sh run-promo-shots.sh ./
+RUN chmod +x run-webgl-spike.sh run-tauri-spike.sh run-shots.sh run-promo-shots.sh
 
 ENTRYPOINT ["/spike/run-webgl-spike.sh"]

@@ -1,0 +1,22 @@
+# Landing page settings for the apppage engine (merged onto its config/engine.yml).
+# Translatable strings live in i18n/<lang>.yml.
+
+title: BenchVault
+url: "https://benchvault.manzari.dev"
+
+# First entry is the default language, served at "/".
+languages: [en]
+
+# Download channels. The source button is also the install link: it lands on
+# the README section with the apt, dnf and AppImage instructions.
+source_url: "https://git.hauptstadt.monster/manzari/BenchVault#install"
+contact_email: "mail@manzari.dev"
+
+# Impressum
+company:
+  name: "Marco Manzari"
+  address1: "c/o COCENTER"
+  address2: "Koppoldstr. 1"
+  city: "Aichach"
+  zip: "86551"
+  phone: "+49 30 55570662"

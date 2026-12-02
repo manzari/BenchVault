@@ -1,0 +1,101 @@
+# Tenant config for the engrossify render API; the apppage build posts it to
+# $ENGROSSIFY_URL/api/render and gets the privacy policy and the terms back.
+
+slug: benchvault
+name: BenchVault
+languages: [en]
+documents: [privacy, terms-of-service]
+audience: both
+# Keep false until someone qualified has reviewed the rendered pages.
+legal_check_done: false
+
+controller:
+  name: Marco Manzari
+  legal_form: Kleingewerbe
+  address:
+    street: c/o COCENTER, Koppoldstr. 1
+    postal_code: "86551"
+    city: Aichach
+    country: DE
+  email: mail@manzari.dev
+  phone: "+49 30 55570662"
+
+supervisory_authority:
+  key: berlin
+
+site:
+  url: https://benchvault.manzari.dev
+  hosting_provider: Hetzner Online GmbH
+  hosting_country: DE
+  fonts_self_hosted: true
+
+data_flows:
+  # Static page: no cookies, no client-side storage, no third-party requests.
+  cookies:
+    enabled: false
+  hosting:
+    enabled: true
+  # Checked against src-tauri/Cargo.toml, package.json and the sources: no
+  # backend, analytics, crash reporting or update check. HTTP requests are made
+  # only by service/imports.
+  # TODO: package downloads from git.hauptstadt.monster leave server logs there
+  # and the schema has no flow for a package registry. Decide how to cover it.
+  local_app:
+    enabled: true
+    platforms: [Linux desktop]
+    network_use: >-
+      The app opens network connections only when something is imported from a
+      link, by you or by an AI assistant you have given write access. It then
+      connects to the site the link points to (Thingiverse,
+      MyMiniFactory, GitHub, GitLab, Codeberg or another Git host you name) to
+      download the description and the files, and it sends along the access
+      token for that site if you have saved one in the settings. These
+      connections run directly between your computer and that site; we are not
+      involved in them. The optional MCP server for AI assistants listens only
+      on your own computer (127.0.0.1) and is switched off until you enable
+      it. What an assistant you connect passes on to its provider is a matter
+      between you and that provider.
+    permissions:
+      - >-
+        Files on your computer: the app keeps its library and its database in
+        its own data directory and copies the files you add into it.
+      - >-
+        Mounted USB drives: to copy gcode files to a drive you have selected.
+      - >-
+        Other programs on your computer (OpenSCAD, OrcaSlicer, Git, the file
+        manager): started only when you use the matching function.
+
+# No sign-up and no backend.
+user_accounts:
+  enabled: false
+
+processors:
+  - name: Hetzner Online GmbH
+    purpose: Hosting of the landing page (static files, server logs)
+    country: DE
+    avv_url: https://www.hetzner.com/AV/DPA_de.pdf
+
+retention:
+  server_logs_days: 14
+
+art21_objection:
+  applicable: true
+  contact: mail@manzari.dev
+
+terms:
+  service_description: >-
+    BenchVault is a free desktop app for Linux whose source code is public. It
+    organizes 3D-printing projects in a library on the user's own computer:
+    models, CAD scripts, sliced gcode, images and notes are filed under
+    objects, slicer and geometry data are read from the files, and the library
+    can be searched. The app can import projects from links the user enters,
+    hand files to OpenSCAD and OrcaSlicer, copy gcode to USB drives and, if
+    the user switches it on, give AI assistants on the same computer access to
+    the library through a local MCP server. The library is stored only on the
+    user's computer. The app has no user accounts and no backend, and it sends
+    nothing to the provider. Users are responsible for their own backups, for
+    the content they import and for respecting the licenses of that content.
+  # No price and no account, so no withdrawal clause and no order step.
+  free_of_charge: true
+  governing_law: DE
+  jurisdiction: Berlin
